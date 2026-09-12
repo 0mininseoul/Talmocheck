@@ -6,6 +6,7 @@ import path from 'node:path';
 import {createServerClient,parseCookieHeader,serializeCookieHeader} from '@supabase/ssr';
 import {AppError,validateAnswers,RULE_VERSION} from './domain.mjs';
 import {loadConfig,safeNext} from './config.mjs';
+import {verifiedIdentity} from './onboarding.mjs';
 import {clientAddress} from './runtime-policy.mjs';
 import {MemoryStore,SupabaseStore,DAY,assertOwner} from './store.mjs';
 import {normalizePhoto} from './images.mjs';
@@ -42,7 +43,8 @@ export function createApp({config=loadConfig(),store=config.demo?new MemoryStore
     else {
       req.auth=authClientFactory(config.env.SUPABASE_URL,config.env.SUPABASE_PUBLISHABLE_KEY,{cookieOptions, cookies:{getAll:()=>cookies,setAll:(items,headers)=>{for(const item of items)cookie(res,item.name,item.value,item.options);if(headers)res.set(headers);}}});
       const {data:{user},error}=await req.auth.auth.getUser();
-      if(!error&&user){const result=await store.client.from('revoked_accounts').select('user_id').eq('user_id',user.id).maybeSingle();if(result.error)throw new AppError('AUTH_UNAVAILABLE','로그인 상태를 확인하지 못했어요.',503);if(!result.data)req.identity.userId=user.id;}
+      const trusted=!error?verifiedIdentity(user):verifiedIdentity(null);
+      if(trusted.userId){const result=await store.client.from('revoked_accounts').select('user_id').eq('user_id',trusted.userId).maybeSingle();if(result.error)throw new AppError('AUTH_UNAVAILABLE','로그인 상태를 확인하지 못했어요.',503);if(!result.data)req.identity={guestHash:req.identity.guestHash,...trusted};}
     }
     next();
   });

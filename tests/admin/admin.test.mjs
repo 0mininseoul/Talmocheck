@@ -11,7 +11,7 @@ async function setup(t){let now=Date.parse('2026-09-12T00:05:00+09:00');const co
 async function analysis(s,{userId=member,createdAt,status='ready'}={}){const id=randomUUID(),a={id,userId,guestHash:'NEVER_RETURN',createdAt:createdAt||new Date(s.store.clock()).toISOString(),expiresAt:new Date(s.store.clock()+DAY).toISOString(),status,photos:[{part:'hairline',path:`${id}/photo.webp`,thumbnailPath:`${id}/thumb.webp`,hash:'NEVER_RETURN'}],answers:{age:24,change:'hairline',trigger:'illness',careSince:'over6',secret:'NEVER_RETURN'},note:'haircut',report:{score:40,roast:'stored text',sections:[],character:{status:'ready',copy:'stored copy',path:`${id}/char.webp`,model:'internal model'},internal:'NEVER_RETURN'},generation:1,deletedAt:null};await s.store.insert(a);for(const p of ['photo','thumb','char'])await s.store.putObject(id,`${id}/${p}.webp`,Buffer.from('fixture-image'),a.expiresAt);return a;}
 test('admin config normalizes Google emails and rejects malformed allowlist entries',()=>{
   const config=loadConfig({DEMO_MODE:'true',ADMIN_GOOGLE_EMAILS:' Admin@Example.COM, second@example.com '});
-  assert.deepEqual(config.adminGoogleEmails,['admin@example.com','second@example.com']);
+  assert.deepEqual([...config.adminGoogleEmails],['admin@example.com','second@example.com']);
   assert.throws(()=>loadConfig({DEMO_MODE:'true',ADMIN_GOOGLE_EMAILS:'admin@example.com,broken'}),/ADMIN_GOOGLE_EMAILS/);
   assert.throws(()=>loadConfig({DEMO_MODE:'true',ADMIN_GOOGLE_EMAILS:'admin@example.com,'}),/ADMIN_GOOGLE_EMAILS/);
 });
@@ -25,10 +25,36 @@ test('allowlist accepts UUID or a verified exact Google identity and ignores use
   assert.equal(isAdmin({userId:member,email:'admin@example.com.evil',emailVerified:true,providers:['google']},config),false);
   assert.equal(isAdmin({userId:member,user_metadata:{email:'admin@example.com',email_verified:true,providers:['google'],admin:true}},config),false);
   assert.equal(isAdmin({userId:'forged',email:'admin@example.com',emailVerified:true,providers:['google']},config),false);
+  assert.equal(isAdmin({userId:member,email:'admin@example.com',emailVerified:true,providers:['google']},{demo:false,env:{},adminGoogleEmails:'prefix-admin@example.com-suffix'}),false);
 });
 test('demo admin remains unavailable in production',()=>{
   assert.equal(isAdmin({userId:admin},{demo:true,env:{NODE_ENV:'production',DEMO_ADMIN_ENABLED:'true'}}),false);
   assert.equal(isAdmin({userId:admin},{demo:true,env:{NODE_ENV:'development',DEMO_ADMIN_ENABLED:'true'}}),true);
+});
+test('production middleware authorizes only a confirmed allowlisted Google Auth identity',async t=>{
+  const allowed=randomUUID();
+  const config=loadConfig({APP_URL:'http://localhost:3000',SUPABASE_URL:'https://example.supabase.co',SUPABASE_PUBLISHABLE_KEY:'public',SUPABASE_SECRET_KEY:'fixture',GOOGLE_CLOUD_PROJECT:'test-project',GOOGLE_CLOUD_LOCATION:'global',VERTEX_MODEL:'gemini-3.5-flash',OPENAI_API_KEY:'fixture',IP_HASH_SECRET:'fixture-hash',ADMIN_GOOGLE_EMAILS:'admin@example.com'});
+  const store=new MemoryStore();let revocationReads=0;
+  const base={id:allowed,email:'admin@example.com',email_confirmed_at:'2026-09-12T01:02:03.000Z'};
+  const users={
+    valid:{...base,app_metadata:{providers:['google']}},
+    kakao:{...base,app_metadata:{providers:['kakao']}},
+    unverified:{...base,email_confirmed_at:null,app_metadata:{providers:['google']}},
+    spoof:{id:allowed,app_metadata:{providers:['kakao']},user_metadata:{email:'admin@example.com',email_confirmed_at:'2026-09-12T01:02:03.000Z',providers:['google']}},
+    padded:{...base,app_metadata:{providers:[' google']}},
+    mixed:{...base,app_metadata:{providers:['google',42]}},
+    malformed:{...base,id:'not-a-uuid',app_metadata:{providers:['google']}},
+  };
+  const authClientFactory=(_url,_key,options)=>({auth:{getUser:async()=>({data:{user:users[options.cookies.getAll().find(cookie=>cookie.name==='auth')?.value]||null},error:null})}});
+  store.client={from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>{revocationReads++;return {data:null,error:null};}})})})};
+  const app=createApp({config,store,providers:{},authClientFactory});
+  const server=app.listen(0);await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const session=async who=>(await (await fetch(`http://127.0.0.1:${server.address().port}/api/admin/session`,{headers:{Cookie:`auth=${who}; hair_guest=${'g'.repeat(43)}`}})).json());
+  assert.deepEqual(await session('valid'),{authenticated:true,admin:true,demo:false});
+  for(const who of ['kakao','unverified','spoof','padded','mixed'])assert.deepEqual(await session(who),{authenticated:true,admin:false,demo:false});
+  assert.deepEqual(await session('malformed'),{authenticated:false,admin:false,demo:false});
+  assert.equal(revocationReads,6,'malformed UUID must fail before the revocation query');
 });
 test('admin endpoints deny guest/member/forged UUID and cross-site reads; session is minimal',async t=>{const s=await setup(t);assert.equal((await s.call('/api/admin/overview',{who:'guest'})).status,401);assert.equal((await s.call('/api/admin/overview',{who:'member'})).status,403);assert.equal((await s.call('/api/admin/overview',{who:admin})).status,401);assert.equal((await s.call('/api/admin/overview',{headers:{Origin:'https://evil.invalid'}})).status,403);assert.equal((await s.call('/api/admin/overview',{headers:{'Sec-Fetch-Site':'same-site'}})).status,403);assert.deepEqual(await (await s.call('/api/admin/session')).json(),{authenticated:true,admin:true,demo:false});assert.match((await s.call('/api/admin/overview')).headers.get('cache-control'),/private.*no-store/);const requestId=randomUUID();await s.ops.beginRequest({id:requestId,startedAt:new Date(s.store.clock()).toISOString(),status:'ambiguous',estimatedUsd:null});const ledger=await s.call('/api/admin/ai-requests?status=ambiguous');assert.equal(ledger.status,200);const row=(await ledger.json()).items[0];assert.equal(row.id,requestId);assert.equal(row.status,'ambiguous');assert.equal(row.estimatedUsd,null);});
 test('users include actual simulated member with no analysis; pagination deterministic and capped',async t=>{const s=await setup(t);await analysis(s);const users=await (await s.call('/api/admin/users?limit=2')).json();assert.equal(users.total,3);assert.equal(users.items.length,2);assert.equal(users.hasMore,true);const detail=await (await s.call('/api/admin/users/'+emptyMember)).json();assert.equal(detail.user.id,emptyMember);assert.equal(detail.analyses.total,0);assert.ok(detail.auditId);assert.equal((await s.call('/api/admin/users?limit=51')).status,400);assert.equal((await s.call('/api/admin/users?search=a@example.com')).status,400);assert.equal((await s.call('/api/admin/analyses?analysisId=bad')).status,400);assert.equal((await s.call('/api/admin/jobs?status=secret')).status,400);});

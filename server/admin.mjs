@@ -10,7 +10,7 @@ export function isAdmin(identity,config){
   const uuidAllowed=(config.env.ADMIN_USER_IDS||'').split(',').map(s=>s.trim().toLowerCase()).filter(isUuid).includes(userId);
   if(uuidAllowed)return true;
   const email=typeof identity.email==='string'?identity.email.trim().toLowerCase():'';
-  const emailAllowed=(config.adminGoogleEmails||[]).includes(email);
+  const emailAllowed=config.adminGoogleEmails instanceof Set&&config.adminGoogleEmails.has(email);
   return identity.emailVerified===true&&Array.isArray(identity.providers)&&identity.providers.includes('google')&&emailAllowed;
 }
 const pick=(object,keys)=>Object.fromEntries(keys.filter(k=>object?.[k]!==undefined).map(k=>[k,object[k]]));

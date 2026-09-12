@@ -5,12 +5,21 @@ import {createVercelBoundary,VERCEL_TARGET} from '../../scripts/vercel-account.m
 
 test('repository boundary exposes the canonical talmocheck origin',()=>{
  assert.equal(VERCEL_TARGET.origin,'https://talmocheck.vercel.app');
+ assert.equal(VERCEL_TARGET.repository,'https://github.com/0mininseoul/Talmocheck');
  assert.doesNotMatch(VERCEL_TARGET.origin,/hair-loss-diagnostic\.vercel\.app/);
+});
+test('repository CLI connects only the verified GitHub repository',()=>{
+ const {boundary,calls}=fixture();boundary.run(['git','connect',VERCEL_TARGET.repository]);
+ assert.equal(calls.length,4);assert.deepEqual(calls[3].args.slice(0,3),['git','connect',VERCEL_TARGET.repository]);
+ for(const args of [['git'],['git','disconnect'],['git','connect','https://github.com/other/repo'],['git','connect',VERCEL_TARGET.repository,'--yes']]){
+  const check=fixture();assert.throws(()=>check.boundary.run(args));assert.equal(check.calls.length,0);
+ }
 });
 
 test('production environment sync includes the server-only Kakao unlink key',()=>{
  const source=readFileSync(new URL('../../scripts/vercel-env.mjs',import.meta.url),'utf8');
  assert.match(source,/const keys=\[[^\n]*'KAKAO_ADMIN_KEY'/);
+ assert.match(source,/const keys=\[[^\n]*'ADMIN_GOOGLE_EMAILS'/);
  assert.doesNotMatch(source,/excluded:\[[^\n]*'KAKAO_ADMIN_KEY'/);
 });
 
@@ -42,7 +51,7 @@ test('caller auth scope cwd overrides, debug and login are denied before CLI exe
 });
 
 test('bare argument terminator is denied for every allowed command before any CLI access',()=>{
- for(const command of [['env','ls'],['build'],['inspect'],['ls'],['list'],['pull'],['deploy']]){
+ for(const command of [['env','ls'],['build'],['inspect'],['ls'],['list'],['pull'],['deploy'],['git','connect',VERCEL_TARGET.repository]]){
   for(const args of [[...command,'--'],[...command,'--','--scope','unrelated']]){
    const {boundary,calls}=fixture();
    assert.throws(()=>boundary.run(args),/Unsupported Vercel command or identity override/);

@@ -8,6 +8,7 @@ export const VERCEL_TARGET=Object.freeze({
  scope:'0minseouls-projects',teamId:'team_USVQhzAzs57gIGsmuHIRKv3f',
  project:'hair-loss-diagnostic',projectId:'prj_p18qAtA4P5N0iGsJkGE28ldt3VW7',
  origin:'https://talmocheck.vercel.app',
+ repository:'https://github.com/0mininseoul/Talmocheck',
 });
 const repository=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 export function createVercelBoundary({cwd=repository,exec=execFileSync,env=process.env,
@@ -37,9 +38,10 @@ export function createVercelBoundary({cwd=repository,exec=execFileSync,env=proce
  }
  function run(args,{input}={}){
   // A terminator would turn our appended identity flags into positional values.
-  if(!Array.isArray(args)||!['deploy','inspect','ls','list','env','build','pull'].includes(args[0])||
+  if(!Array.isArray(args)||!['deploy','inspect','ls','list','env','build','pull','git'].includes(args[0])||
    args.some(a=>typeof a!=='string'||a==='--'||/^(?:--(?:token|scope|team|project|name|global-config|local-config|cwd|debug)(?:=|$)|-[tSAQd](?:$|[^-]))/.test(a)))throw new Error('Unsupported Vercel command or identity override.');
   if(args[0]==='env'&&!['add','ls','list','pull','rm','remove','update'].includes(args[1]))throw new Error('Unsupported Vercel environment operation.');
+  if(args[0]==='git'&&(args.length!==3||args[1]!=='connect'||args[2]!==VERCEL_TARGET.repository))throw new Error('Only the verified GitHub repository may be connected.');
   if(args[0]==='deploy'&&args.slice(1).some(a=>!['--prod','--yes','--force','--prebuilt','--archive=tgz'].includes(a)))throw new Error('Only deployment of the verified repository link is allowed.');
   verify();return invoke(args,input);
  }

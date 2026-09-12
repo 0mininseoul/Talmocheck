@@ -28,13 +28,13 @@ node scripts/supabase-account.mjs db advisors --linked --type security --level w
 | 카카오 로그인 | REST API key(client ID), Kakao Login client secret | Supabase Auth의 Kakao provider 설정 |
 | 카카오톡 공유 | JavaScript key, 허용된 웹 도메인·서비스 링크 | 서버 `KAKAO_JAVASCRIPT_KEY`로 전달하고 공개 설정 API에서 브라우저 SDK 초기화 |
 
-카카오에 등록할 로그인 callback은 Supabase의 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. Supabase Site URL과 허용 redirect에는 `https://talmocheck.vercel.app`, `https://talmocheck.vercel.app/auth/callback`을 등록한다. 서로 다른 두 callback을 혼동하지 않는다. 회원 OAuth는 닉네임·프로필 사진·카카오계정 이메일 3항목이 모두 있어야 진행하며 승인 전에는 미승인 scope를 요청하지 않는다. [Supabase Kakao 설정](https://supabase.com/docs/guides/auth/social-login/auth-kakao)
+카카오에 등록할 로그인 callback은 Supabase의 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. Supabase Site URL과 허용 redirect에는 `https://talmocheck.vercel.app`, `https://talmocheck.vercel.app/auth/callback`을 등록한다. 서로 다른 두 callback을 혼동하지 않는다. 회원 OAuth는 닉네임·프로필 사진·카카오계정 이메일·이름·성별·출생연도·카카오계정(전화번호)의 7개 항목을 모두 카카오에 요청한다. 승인 전에는 미승인 scope를 요청하지 않는다. [Supabase Kakao 설정](https://supabase.com/docs/guides/auth/social-login/auth-kakao)
 
 공유 버튼은 클릭 시 카카오 공식 SDK의 친구·채팅방 선택 화면을 연다. 앱이 친구 목록을 직접 수집하거나 자동 전송하지 않는다. 공유 데이터는 먼저 준비해 클릭 시 팝업을 여는 동작이 브라우저에서 차단되지 않게 한다. SDK 호출 성공을 메시지 전송 완료로 기록하지 않는다. 실제 모바일 카카오톡·미설치 브라우저·취소·도메인 오류를 각각 확인한다. [Kakao JavaScript 공유](https://developers.kakao.com/docs/ko/kakaotalk-share/js-link)
 
 ## 2.1 회원가입과 관리자 로그인
 
-카카오 로그인 뒤 미완료 회원은 `/signup`으로 이동한다. 닉네임·프로필 사진·카카오계정 이메일은 카카오 응답에서 자동으로 확인하며 화면에 값이나 수정 입력란을 표시하지 않는다. 가입 화면은 이름·성별·출생연도·전화번호만 입력받는다. 7개 필수 프로필 항목과 이용약관·개인정보 수집·이용 동의가 모두 준비되어야 게스트 결과를 계정에 연결한다. 프로필 자료는 탈퇴 시까지, 기존 분석 사진·문진·결과는 30일 보관한다. 이 프로필 자료는 AI나 Amplitude에 보내지 않는다.
+카카오 로그인 뒤 미완료 회원은 `/signup`으로 이동한다. 닉네임·프로필 사진·카카오계정 이메일은 카카오 응답에서 자동으로 확인하며 화면에 값이나 수정 입력란을 표시하지 않는다. 이름·성별·출생연도·전화번호는 수정 가능한 가입 항목이다. 카카오가 유효한 값을 제공하면 미리 채우고, 누락되거나 잘못된 값은 이용자가 직접 입력하거나 수정한다. 화면 라벨은 `전화번호`를 사용한다. 7개 필수 프로필 항목과 이용약관·개인정보 수집·이용 동의가 모두 준비되어야 게스트 결과를 계정에 연결한다. 프로필 사진은 교체 또는 탈퇴 시까지, 나머지 프로필 자료는 탈퇴 시까지, 기존 분석 사진·문진·결과는 30일 보관한다. 프로필 자료는 AI나 Amplitude에 보내지 않는다.
 
 관리자 Google OAuth에는 별도 Google Web client를 사용한다. 허용 origin은 `https://talmocheck.vercel.app`, Google에 등록할 Supabase callback은 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. 관리자 CTA는 `/auth/google?next=/admin`만 사용하며 Supabase가 확인한 Google 공급자와 `tnsb5373@gmail.com`의 검증된 이메일을 모두 검사한다.
 

@@ -10,10 +10,12 @@ test('privacy notice documents required Kakao and signup profile fields without 
   const has = value => assert.ok(privacy.includes(value.normalize('NFC')), value);
   for (const field of ['닉네임','프로필 사진','카카오계정 이메일','이름','성별','출생연도','전화번호']) has(field);
   for (const requirement of [
+    '7개 프로필 항목을 모두 카카오에 요청',
     '카카오 로그인에서 자동으로 확인',
-    '회원가입 화면에서 직접 입력',
+    '카카오가 유효한 값을 제공하면 미리 채우고',
+    '누락되거나 잘못된 값은 이용자가 직접 입력하거나 수정',
     '모두 필수',
-    '계정 탈퇴할 때까지',
+    '회원 탈퇴할 때까지',
     '각각 수집·생성일부터 30일',
     'Supabase',
     '열람·정정·처리 중단·삭제·동의 철회 요청',
@@ -21,6 +23,32 @@ test('privacy notice documents required Kakao and signup profile fields without 
     '회원 프로필 정보는 Amplitude에 전송하지 않습니다.',
     '내 기록에서 자료를 열람하거나 개별 기록 삭제·공유 중단',
   ]) has(requirement);
+
+  for (const [field, purpose, retention] of [
+    ['닉네임', '서비스 내 이름과 기록 표시', '회원 탈퇴할 때까지'],
+    ['프로필 사진', '기록의 계정 식별 표시', '교체하거나 회원 탈퇴할 때까지'],
+    ['카카오계정 이메일', '계정 식별과 문의·삭제 요청 본인 확인', '회원 탈퇴할 때까지'],
+    ['이름', '문의·삭제 요청 및 계정 본인 확인', '회원 탈퇴할 때까지'],
+    ['성별', '대상에 맞는 분석 카피와 입력값 검증', '회원 탈퇴할 때까지'],
+    ['출생연도', '입력 나이 일관성 확인과 향후 기본값', '회원 탈퇴할 때까지'],
+    ['전화번호', '문의·삭제 요청 및 계정 본인 확인, 중복 계정 처리', '회원 탈퇴할 때까지'],
+  ]) {
+    const row = new RegExp(`<tr>\\s*<th[^>]*>${field}<\\/th>\\s*<td[^>]*>[\\s\\S]*?<\\/td>\\s*<td[^>]*>${purpose}<\\/td>\\s*<td[^>]*>${retention}<\\/td>\\s*<\\/tr>`);
+    assert.match(privacy, row, field);
+  }
+});
+
+test('product and operations documents use the same seven-field Kakao acquisition contract', () => {
+  const repositoryFile = name => path.join(__dirname, '../..', name);
+  for (const name of ['README.md', 'docs/PRD.md', 'docs/operations/service-setup.md', 'public/terms.html']) {
+    const document = fs.readFileSync(repositoryFile(name), 'utf8').normalize('NFC');
+    assert.match(document, /카카오에 요청/, name);
+    for (const field of ['닉네임', '프로필 사진', '카카오계정 이메일', '이름', '성별', '출생연도', '전화번호']) {
+      assert.ok(document.includes(field), `${name}: ${field}`);
+    }
+    assert.match(document, /유효한 값을 제공하면 미리 채우|유효한 카카오 값으로 미리 채우/, name);
+    assert.match(document, /누락[^.\n]*직접[^.\n]*수정|누락[^.\n]*완성·수정/, name);
+  }
 });
 
 test('signup document exposes four editable required fields and automatic Kakao disclosure', () => {

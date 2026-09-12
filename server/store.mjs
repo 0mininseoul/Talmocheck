@@ -20,6 +20,7 @@ function profileDocument(value){
 }
 const completeProfile=document=>PROFILE_KEYS.every(key=>Object.hasOwn(document,key))&&document.termsAccepted===true&&document.privacyAccepted===true;
 const profilePath=userId=>`profiles/${profileUser(userId)}/avatar.webp`;
+const PROFILE_TRANSFER_GRACE=5*60*1000;
 async function normalizeProfilePhoto(value){
  if(!Buffer.isBuffer(value)||!value.length||value.length>10*1024*1024)throw new AppError('IMAGE_SIZE','프로필 사진은 10MB 이하로 올려주세요.',413);
  try{
@@ -73,30 +74,51 @@ export class SupabaseStore {
   async guest(hash) {check(await this.client.from('guests').upsert({token_hash:hash,last_seen:new Date().toISOString()}));}
   async getProfile(userId){return clone(await this.rpc('get_member_profile',{p_user:profileUser(userId)}));}
   async saveProfile(userId,value){const id=profileUser(userId),document=profileDocument(value),completedAt=completeProfile(document)?new Date(this.clock()).toISOString():null;return clone(await this.rpc('save_member_profile',{p_user:id,p_document:document,p_completed_at:completedAt}));}
-  async replaceProfilePhoto(userId,value){
-    const id=profileUser(userId),path=profilePath(id),stage=`profiles/${id}/staging/${randomUUID()}.webp`,image=await normalizeProfilePhoto(value),at=new Date(this.clock()).toISOString();let previous=null,finalAttempted=false;
-    check(await this.client.from('member_profile_media_transfers').insert({path:stage,user_id:id,state:'pending'}));
+  async profileTransfer({path,userId}={}){let query=this.client.from('member_profile_media_transfers').select('path,user_id,stable_path,backup_path,state,previous_document,next_document,cleanup_requested,created_at,checked_at');if(path)query=query.eq('path',path);if(userId)query=query.eq('user_id',profileUser(userId));return check(await query.maybeSingle());}
+  async reconcileProfileTransfer(row,{strict=false}={}){
+    if(!row)return true;const stable=row.stable_path,auxiliary=[...new Set([row.path!==stable?row.path:null,row.backup_path].filter(Boolean))],at=new Date(this.clock()).toISOString();
     try{
-      check(await this.client.storage.from(this.bucket).upload(stage,image.bytes,{contentType:'image/webp',upsert:false,cacheControl:'0'}));
-      check(await this.client.from('member_profile_media_transfers').update({state:'settled'}).eq('path',stage));
-      const profile=await this.getProfile(id);
-      if(profile?.photo?.path===path){const result=await this.client.storage.from(this.bucket).download(path);if(result.error)throw new AppError('STORE_UNAVAILABLE','저장소 연결을 확인하고 잠시 뒤 다시 시도해주세요.',503);previous=Buffer.from(await result.data.arrayBuffer());}
-      finalAttempted=true;check(await this.client.storage.from(this.bucket).upload(path,image.bytes,{contentType:'image/webp',upsert:true,cacheControl:'0'}));
-      const photo={path,mime:'image/webp',width:image.width,height:image.height,bytes:image.bytes.length,updatedAt:at};
-      check(await this.client.from('member_profile_media').upsert({user_id:id,path,width:image.width,height:image.height,byte_size:image.bytes.length,mime_type:'image/webp',updated_at:at}));
-      const removal=await this.client.storage.from(this.bucket).remove([stage]);if(!removal.error)check(await this.client.from('member_profile_media_transfers').delete().eq('path',stage));else check(await this.client.from('member_profile_media_transfers').update({cleanup_requested:true,checked_at:at}).eq('path',stage));
-      return photo;
+      if(row.cleanup_requested||row.state==='deletion')check(await this.client.storage.from(this.bucket).remove([...new Set([stable,...auxiliary])]));
+      else if(row.state==='committed')check(await this.client.storage.from(this.bucket).remove(auxiliary));
+      else if(row.state==='restored'){
+        if(row.previous_document){const backup=check(await this.client.storage.from(this.bucket).download(row.backup_path));const bytes=Buffer.from(await backup.arrayBuffer());check(await this.client.storage.from(this.bucket).upload(stable,bytes,{contentType:'image/webp',upsert:true,cacheControl:'0'}));}
+        else check(await this.client.storage.from(this.bucket).remove([stable]));
+        check(await this.client.storage.from(this.bucket).remove(auxiliary));
+      }else if(['backed_up','overwritten','restore_pending'].includes(row.state)){
+        if(row.previous_document){const backup=check(await this.client.storage.from(this.bucket).download(row.backup_path));const bytes=Buffer.from(await backup.arrayBuffer());check(await this.client.storage.from(this.bucket).upload(stable,bytes,{contentType:'image/webp',upsert:true,cacheControl:'0'}));}
+        else check(await this.client.storage.from(this.bucket).remove([stable]));
+        check(await this.client.from('member_profile_media_transfers').update({state:'restored',checked_at:at}).eq('path',row.path));row.state='restored';
+        return true;
+      }else check(await this.client.storage.from(this.bucket).remove(auxiliary));
+      check(await this.client.from('member_profile_media_transfers').delete().eq('path',row.path));return true;
     }catch(error){
-      if(finalAttempted){try{if(previous)check(await this.client.storage.from(this.bucket).upload(path,previous,{contentType:'image/webp',upsert:true,cacheControl:'0'}));else check(await this.client.storage.from(this.bucket).remove([path]));}catch{}}
-      try{check(await this.client.from('member_profile_media_transfers').update({cleanup_requested:true,checked_at:at}).eq('path',stage));const removal=await this.client.storage.from(this.bucket).remove([stage]);if(!removal.error)check(await this.client.from('member_profile_media_transfers').delete().eq('path',stage));}catch{}
-      throw error;
+      const retryState=row.cleanup_requested?'deletion':['committed','restored'].includes(row.state)?row.state:'restore_pending';try{check(await this.client.from('member_profile_media_transfers').update({state:retryState,checked_at:at}).eq('path',row.path));}catch{}
+      if(strict)throw new AppError('PROFILE_RESTORE_PENDING','이전 프로필 사진 복구를 완료하지 못했어요. 서버가 다시 시도합니다.',503);return false;
     }
   }
-  async readProfilePhoto(userId,path){const id=profileUser(userId),expected=profilePath(id),profile=await this.getProfile(id);if(path!==expected||profile?.photo?.path!==expected)throw missing();const blob=check(await this.client.storage.from(this.bucket).download(expected));return Buffer.from(await blob.arrayBuffer());}
+  async replaceProfilePhoto(userId,value){
+    const id=profileUser(userId),path=profilePath(id),transferId=randomUUID(),stage=`profiles/${id}/staging/${transferId}.webp`,backup=`profiles/${id}/backup/${transferId}.webp`,image=await normalizeProfilePhoto(value),at=new Date(this.clock()).toISOString(),profile=await this.getProfile(id);
+    if(!profile)throw missing();const previous=profile.photo,photo={path,mime:'image/webp',width:image.width,height:image.height,bytes:image.bytes.length,updatedAt:at};
+    check(await this.client.from('member_profile_media_transfers').insert({path:stage,user_id:id,stable_path:path,backup_path:previous?backup:null,state:'pending',previous_document:previous,next_document:photo}));
+    try{
+      check(await this.client.storage.from(this.bucket).upload(stage,image.bytes,{contentType:'image/webp',upsert:false,cacheControl:'0'}));
+      check(await this.client.from('member_profile_media_transfers').update({state:'staged',checked_at:at}).eq('path',stage));
+      if(previous){const prior=check(await this.client.storage.from(this.bucket).download(path));const bytes=Buffer.from(await prior.arrayBuffer());check(await this.client.storage.from(this.bucket).upload(backup,bytes,{contentType:'image/webp',upsert:false,cacheControl:'0'}));}
+      check(await this.client.from('member_profile_media_transfers').update({state:'backed_up',checked_at:at}).eq('path',stage));
+      check(await this.client.storage.from(this.bucket).upload(path,image.bytes,{contentType:'image/webp',upsert:true,cacheControl:'0'}));
+      check(await this.client.from('member_profile_media_transfers').update({state:'overwritten',checked_at:at}).eq('path',stage));
+      const committed=clone(await this.rpc('commit_member_profile_photo',{p_path:stage})),row=await this.profileTransfer({path:stage});await this.reconcileProfileTransfer(row);return committed;
+    }catch(error){
+      const row=await this.profileTransfer({path:stage});if(row?.state==='committed'){await this.reconcileProfileTransfer(row);return clone(row.next_document);}
+      if(row&&!row.cleanup_requested)check(await this.client.from('member_profile_media_transfers').update({state:['backed_up','overwritten','restore_pending'].includes(row.state)?'restore_pending':row.state,checked_at:at}).eq('path',stage));
+      const current=await this.profileTransfer({path:stage});await this.reconcileProfileTransfer(current,{strict:true});throw error;
+    }
+  }
+  async readProfilePhoto(userId,path){const id=profileUser(userId),expected=profilePath(id),profile=await this.getProfile(id);if(path!==expected||profile?.photo?.path!==expected)throw missing();const transfer=await this.profileTransfer({userId:id}),source=transfer?.previous_document&&['backed_up','overwritten','restore_pending','restored'].includes(transfer.state)?transfer.backup_path:expected;const blob=check(await this.client.storage.from(this.bucket).download(source));return Buffer.from(await blob.arrayBuffer());}
   async cleanupProfileMedia(userId,{deadline=Infinity}={}){
-    let query=this.client.from('member_profile_media_transfers').select('path,user_id,state,cleanup_requested,created_at').order('checked_at',{nullsFirst:true}).limit(100);if(userId)query=query.eq('user_id',profileUser(userId));
-    const rows=check(await query),cutoff=this.clock()-DAY;
-    for(const row of rows){if(Date.now()>=deadline)break;if(!row.cleanup_requested&&Date.parse(row.created_at)>=cutoff)continue;const result=await this.client.storage.from(this.bucket).remove([row.path]);if(result.error)continue;check(await this.client.from('member_profile_media_transfers').delete().eq('path',row.path));}
+    let query=this.client.from('member_profile_media_transfers').select('path,user_id,stable_path,backup_path,state,previous_document,next_document,cleanup_requested,created_at,checked_at').order('checked_at',{nullsFirst:true}).limit(100);if(userId)query=query.eq('user_id',profileUser(userId));
+    const rows=check(await query),cutoff=this.clock()-PROFILE_TRANSFER_GRACE;
+    for(const row of rows){if(Date.now()>=deadline)break;if(row.state==='restored'&&Date.parse(row.checked_at)>this.clock()-60*60*1000)continue;if(!row.cleanup_requested&&!['committed','restored','restore_pending','deletion'].includes(row.state)&&Date.parse(row.created_at)>=cutoff)continue;await this.reconcileProfileTransfer(row);}
   }
   async deleteProfile(userId){const id=profileUser(userId);await this.rpc('delete_member_profile',{p_user:id});try{await this.cleanupProfileMedia(id);}catch{}}
   async get(id) {return check(await this.client.from('analyses').select('document,revision').eq('id',id).maybeSingle())?.document??null;}

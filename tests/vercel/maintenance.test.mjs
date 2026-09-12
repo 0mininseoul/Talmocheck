@@ -40,8 +40,8 @@ test('production maintenance persists account retry deadline before external Aut
 test('production maintenance reconciles only due profile-media tombstones',async()=>{
  const f=fixture(),removed=`profiles/11111111-1111-4111-8111-111111111111/avatar.webp`,preserved=`profiles/22222222-2222-4222-8222-222222222222/staging/33333333-3333-4333-8333-333333333333.webp`;
  f.tables.member_profile_media_transfers.push(
-  {path:removed,user_id:'11111111-1111-4111-8111-111111111111',state:'settled',cleanup_requested:true,created_at:new Date(f.now).toISOString()},
-  {path:preserved,user_id:'22222222-2222-4222-8222-222222222222',state:'settled',cleanup_requested:false,created_at:new Date(f.now).toISOString()},
+  {path:removed,user_id:'11111111-1111-4111-8111-111111111111',stable_path:removed,backup_path:null,state:'deletion',cleanup_requested:true,created_at:new Date(f.now).toISOString()},
+  {path:preserved,user_id:'22222222-2222-4222-8222-222222222222',stable_path:'profiles/22222222-2222-4222-8222-222222222222/avatar.webp',backup_path:null,state:'staged',cleanup_requested:false,created_at:new Date(f.now).toISOString()},
  );f.objects.add(removed);f.objects.add(preserved);
  await maintainRuntime(f.store);
  assert.deepEqual([...f.objects],[preserved]);assert.deepEqual(f.tables.member_profile_media_transfers.map(r=>r.path),[preserved]);assert.equal(f.trace.some(r=>r.action==='auth'),false);

@@ -9,6 +9,7 @@ declare
  saved jsonb;
  removed text[];
  cross_user_rejected boolean:=false;
+ scheduled jsonb;
 begin
  saved:=public.save_member_profile(profile_id,'{"nickname":"fixture"}'::jsonb,null);
  if saved->'document'->>'nickname'<>'fixture' or saved->>'completedAt' is not null then raise exception 'Incomplete profile save failed';end if;
@@ -24,6 +25,14 @@ begin
  removed:=public.delete_member_profile(profile_id);
  if removed<>array['profiles/'||profile_id::text||'/avatar.webp'] or public.get_member_profile(profile_id) is not null then raise exception 'Profile delete failed';end if;
  if not exists(select 1 from public.member_profile_media_transfers where user_id=profile_id and cleanup_requested) then raise exception 'Profile object cleanup tombstone missing';end if;
+ update public.member_profile_media_transfers set checked_at=now()-interval '1 hour' where user_id=profile_id;
+ if not exists(select 1 from public.runtime_due_profile_media_transfers() where user_id=profile_id) then raise exception 'Profile cleanup tombstone absent from due-work RPC';end if;
+ scheduled:=public.runtime_next_work(false);
+ if (scheduled->>'delaySeconds')::integer<0 or (scheduled->>'delaySeconds')::integer>3600 or (scheduled->>'paid')::boolean then raise exception 'Profile cleanup tombstone is unreachable from bounded runtime scheduler';end if;
+ delete from public.member_profile_media_transfers where user_id=profile_id;
+ perform public.save_member_profile(profile_id,'{"nickname":"fixture"}'::jsonb,null);
+ perform public.block_account(profile_id);
+ if not exists(select 1 from public.revoked_accounts where user_id=profile_id) or public.get_member_profile(profile_id) is not null then raise exception 'Service-role account block did not revoke and delete profile';end if;
  raise notice 'PASS: service-role profile create/read/update/admin lookup/delete and durable media cleanup';
 end $$;
 do $$
@@ -103,12 +112,13 @@ begin
   end if;
  end loop;
  foreach role_name in array array['anon','authenticated'] loop
-  foreach function_signature in array array['public.get_member_profile(uuid)','public.save_member_profile(uuid,jsonb,timestamp with time zone)','public.delete_member_profile(uuid)','public.admin_get_member_profile(uuid)'] loop
+  foreach function_signature in array array['public.get_member_profile(uuid)','public.save_member_profile(uuid,jsonb,timestamp with time zone)','public.delete_member_profile(uuid)','public.admin_get_member_profile(uuid)','public.commit_member_profile_photo(text)','public.block_account(uuid)','public.runtime_due_profile_media_transfers()'] loop
    if has_function_privilege(role_name,function_signature,'EXECUTE') then raise exception 'Private profile RPC % exposed to %',function_signature,role_name;end if;
   end loop;
  end loop;
  if not has_table_privilege('service_role','public.member_profiles','SELECT') or
-    not has_function_privilege('service_role','public.save_member_profile(uuid,jsonb,timestamp with time zone)','EXECUTE') then
+    not has_function_privilege('service_role','public.save_member_profile(uuid,jsonb,timestamp with time zone)','EXECUTE') or
+    not has_function_privilege('service_role','public.block_account(uuid)','EXECUTE') then
   raise exception 'Service role profile access missing';
  end if;
  if exists(select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relname=any(array['member_profiles','member_profile_media','member_profile_media_transfers']) and not c.relrowsecurity) then raise exception 'Profile table missing RLS';end if;

@@ -32,17 +32,25 @@ create table public.member_profile_media (
 create table public.member_profile_media_transfers (
  path text primary key,
  user_id uuid not null,
- state text not null default 'pending' check(state in ('pending','settled')),
+ stable_path text not null,
+ backup_path text,
+ state text not null default 'pending' check(state in ('pending','staged','backed_up','overwritten','committed','restore_pending','restored','deletion')),
+ previous_document jsonb,
+ next_document jsonb,
  cleanup_requested boolean not null default false,
  created_at timestamptz not null default now(),
  checked_at timestamptz,
  check(
   path='profiles/'||user_id::text||'/avatar.webp' or
   path ~ ('^profiles/'||user_id::text||'/staging/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.webp$')
- )
+ ),
+ check(stable_path='profiles/'||user_id::text||'/avatar.webp'),
+ check(backup_path is null or backup_path ~ ('^profiles/'||user_id::text||'/backup/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.webp$')),
+ check(previous_document is null or jsonb_typeof(previous_document)='object'),
+ check(next_document is null or jsonb_typeof(next_document)='object')
 );
+create unique index member_profile_media_transfer_active_user_idx on public.member_profile_media_transfers(user_id);
 create index member_profile_media_transfer_cleanup_idx on public.member_profile_media_transfers(cleanup_requested,checked_at nulls first);
-create index member_profile_media_transfer_user_idx on public.member_profile_media_transfers(user_id);
 
 do $$ declare table_name text;begin
  foreach table_name in array array['member_profiles','member_profile_media','member_profile_media_transfers'] loop
@@ -90,15 +98,35 @@ language sql stable security invoker set search_path='' as $$
  select public.get_member_profile(p_user)
 $$;
 
+-- Metadata and transfer state commit in the same transaction. A process that
+-- disappears before this RPC leaves the old metadata plus a durable backup.
+create function public.commit_member_profile_photo(p_path text) returns jsonb
+language plpgsql security invoker set search_path='' as $$
+declare transfer public.member_profile_media_transfers;photo jsonb;committed_at timestamptz:=now();
+begin
+ select * into transfer from public.member_profile_media_transfers where path=p_path for update;
+ if not found or transfer.state<>'overwritten' or transfer.cleanup_requested or transfer.next_document is null then raise exception 'profile replacement unavailable';end if;
+ if exists(select 1 from public.revoked_accounts where user_id=transfer.user_id) or not exists(select 1 from public.member_profiles where user_id=transfer.user_id) then raise exception 'account unavailable';end if;
+ photo:=transfer.next_document;
+ if photo->>'path'<>transfer.stable_path or photo->>'mime'<>'image/webp' then raise exception 'invalid profile media metadata';end if;
+ insert into public.member_profile_media(user_id,path,width,height,byte_size,mime_type,updated_at)
+ values(transfer.user_id,transfer.stable_path,(photo->>'width')::integer,(photo->>'height')::integer,(photo->>'bytes')::integer,'image/webp',committed_at)
+ on conflict(user_id) do update set path=excluded.path,width=excluded.width,height=excluded.height,byte_size=excluded.byte_size,mime_type=excluded.mime_type,updated_at=excluded.updated_at;
+ update public.member_profile_media_transfers set state='committed',checked_at=committed_at where path=p_path;
+ return jsonb_set(photo,'{updatedAt}',to_jsonb(committed_at));
+end $$;
+
 create function public.delete_member_profile(p_user uuid) returns text[]
 language plpgsql security invoker set search_path='' as $$
 declare paths text[];
 begin
  select coalesce(array_agg(path order by path),array[]::text[]) into paths
  from public.member_profile_media where user_id=p_user;
- insert into public.member_profile_media_transfers(path,user_id,state,cleanup_requested,checked_at)
- select path,user_id,'settled',true,now() from public.member_profile_media where user_id=p_user
- on conflict(path) do update set user_id=excluded.user_id,state='settled',cleanup_requested=true,checked_at=now();
+ update public.member_profile_media_transfers set state='deletion',cleanup_requested=true,checked_at=now() where user_id=p_user;
+ if not found then
+  insert into public.member_profile_media_transfers(path,user_id,stable_path,state,cleanup_requested,checked_at)
+  values('profiles/'||p_user::text||'/avatar.webp',p_user,'profiles/'||p_user::text||'/avatar.webp','deletion',true,now());
+ end if;
  delete from public.member_profile_media where user_id=p_user;
  delete from public.member_profiles where user_id=p_user;
  return paths;
@@ -112,7 +140,7 @@ begin
  perform public.delete_member_profile(p_user);
 end $$;
 
-revoke all on function public.get_member_profile(uuid),public.save_member_profile(uuid,jsonb,timestamptz),public.admin_get_member_profile(uuid),public.delete_member_profile(uuid) from public,anon,authenticated;
-grant execute on function public.get_member_profile(uuid),public.save_member_profile(uuid,jsonb,timestamptz),public.admin_get_member_profile(uuid),public.delete_member_profile(uuid) to service_role;
+revoke all on function public.get_member_profile(uuid),public.save_member_profile(uuid,jsonb,timestamptz),public.admin_get_member_profile(uuid),public.commit_member_profile_photo(text),public.delete_member_profile(uuid) from public,anon,authenticated;
+grant execute on function public.get_member_profile(uuid),public.save_member_profile(uuid,jsonb,timestamptz),public.admin_get_member_profile(uuid),public.commit_member_profile_photo(text),public.delete_member_profile(uuid) to service_role;
 revoke all on function public.block_account(uuid) from public,anon,authenticated;
 grant execute on function public.block_account(uuid) to service_role;

@@ -1,4 +1,5 @@
-import test from 'node:test';import assert from 'node:assert/strict';import sharp from 'sharp';import {MemoryStore,SupabaseStore,DAY} from '../../server/store.mjs';import {operations} from '../../server/operations.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';import sharp from 'sharp';import {MemoryStore,SupabaseStore,DAY} from '../../server/store.mjs';import {operations} from '../../server/operations.mjs';
+import {emitEvent} from '../../server/telemetry.mjs';import {createDispatcher} from '../../server/dispatch.mjs';
 const initial=now=>({id:'lease-test',generation:1,answerVersion:1,characterAttempt:0,revision:0,createdAt:new Date(now).toISOString(),expiresAt:new Date(now+30*DAY).toISOString(),deletedAt:null,photos:[],report:{character:{status:'pending'}},status:'analyzing'});
 test('concurrent claim is exclusive, expired observation lease can retry once, stale completion loses',async()=>{let now=Date.now();const store=new MemoryStore({clock:()=>now});await store.insert(initial(now));await store.modify('lease-test',(_a,j)=>j.push({kind:'analysis',version:'1'}));const claims=await Promise.all([store.claim(),store.claim()]);assert.equal(claims.filter(Boolean).length,1);const first=claims.find(Boolean);now+=240001;const second=await store.claim();assert.equal(second.attempts,2);assert.notEqual(second.lease,first.lease);assert.equal(await store.finish(first,a=>a.status='ready'),false);assert.equal(await store.finish(second,a=>a.status='ready'),true);assert.equal((await store.get('lease-test')).status,'ready');});
 test('abandoned character never requeues a paid call, expiry blocks and deletes files',async()=>{let now=Date.now();const store=new MemoryStore({clock:()=>now});await store.insert(initial(now));await store.modify('lease-test',(_a,j)=>j.push({kind:'character',version:'1.1.0'}));const job=await store.claim();now+=240001;assert.equal(await store.claim(),null);assert.equal((await store.get('lease-test')).report.character.status,'failed');assert.equal(await store.finish(job,a=>a.report.character.status='ready'),false);await store.putObject('lease-test','lease-test/image',Buffer.from('x'),new Date(now+DAY).toISOString());now+=31*DAY;await store.cleanup();assert.equal(await store.get('lease-test'),null);assert.equal(store.objects.size,0);});
@@ -58,6 +59,17 @@ test('profile PII never enters analysis, event or AI request records',async()=>{
  assert.doesNotMatch(operational,/member@example\.com|홍길동|\+821012345678|모발왕/);
  assert.match(JSON.stringify(await store.getProfile(member)),/member@example\.com/);
 });
+test('profile PII stays out of Amplitude documents, admin aggregates and runtime logs',async()=>{
+ const now=Date.parse('2026-09-12T05:00:00.000Z'),store=new MemoryStore({clock:()=>now}),ops=operations(store),config={demo:false,ipSecret:'fixture-secret',env:{VERCEL:'1',VERCEL_ENV:'production',NODE_ENV:'production',AMPLITUDE_API_KEY:'fixture'}};
+ await store.saveProfile(member,completedProfile);await ops.addDemoUser(member);await store.insert({...initial(now),id:'admin-boundary',userId:member,createdAt:new Date(now).toISOString(),expiresAt:new Date(now+DAY).toISOString()});
+ await emitEvent({store,config,identity:{guestHash:'guest-boundary',userId:member}},{name:'landing_view',properties:{...completedProfile,utm_source:'profile-test'}});
+ const admin={overview:await ops.overview({from:new Date(now-DAY).toISOString(),to:new Date(now+DAY).toISOString()}),analyses:await ops.list('analyses',{page:1,limit:20,offset:0}),users:await ops.listUsers({page:1,limit:20,offset:0})};
+ const logs=[],dispatcher=createDispatcher({config,store,send:async()=>{throw new Error('offline');},logger:(...values)=>logs.push(values)});assert.equal(await dispatcher.recoverCommitted(),false);assert.deepEqual(logs,[[]]);
+ const forbidden=/member@example\.com|홍길동|\+821012345678|모발왕/;
+ assert.doesNotMatch(JSON.stringify([...ops.outbox.values()]),forbidden);assert.doesNotMatch(JSON.stringify(admin),forbidden);assert.doesNotMatch(JSON.stringify(logs),forbidden);
+ const sources=(await Promise.all(['store.mjs','operations.mjs','telemetry.mjs','dispatch.mjs'].map(file=>readFile(new URL(`../../server/${file}`,import.meta.url),'utf8')))).join('\n');assert.doesNotMatch(sources,/console\.(?:log|error)\([^\n]*(?:profile|document|p_document|previous_document|next_document)/i);
+ assert.equal([...ops.outbox.values()][0].payload.event_properties.utm_source,'profile-test');
+});
 
 test('Supabase profile methods use server-only atomic RPCs with narrowed copied documents',async()=>{
  const calls=[],rows=new Map(),now=Date.parse('2026-09-12T05:00:00.000Z');
@@ -68,4 +80,57 @@ test('Supabase profile methods use server-only atomic RPCs with narrowed copied 
  await store.deleteProfile(member);assert.equal(await store.getProfile(member),null);
  await store.saveProfile(member,completedProfile);await store.deleteAccount(member);assert.equal(await store.getProfile(member),null);
  assert.deepEqual(calls,['save_member_profile','get_member_profile','delete_member_profile','get_member_profile','save_member_profile','block_account','get_member_profile']);
+});
+
+function supabaseProfileFixture(){
+ const tables={profiles:new Map(),media:new Map(),transfers:[]},objects=new Map(),control={failCommit:false,failRestore:false,restoring:false};let now=Date.parse('2026-09-12T05:00:00.000Z');
+ const selected=query=>tables.transfers.filter(row=>query.filters.every(filter=>filter(row))).slice(0,query.max);
+ class Query{
+  constructor(table){this.table=table;this.filters=[];this.max=Infinity;this.action='select';}
+  select(){return this;}insert(row){this.action='insert';this.row=structuredClone(row);return this;}update(row){this.action='update';this.row=structuredClone(row);return this;}delete(){this.action='delete';return this;}
+  eq(key,value){this.filters.push(row=>row[key]===value);return this;}order(){return this;}limit(value){this.max=value;return this;}maybeSingle(){this.single=true;return this;}
+  then(resolve,reject){try{if(this.table!=='member_profile_media_transfers')throw new Error(`unexpected table ${this.table}`);let data;
+   if(this.action==='insert'){if(tables.transfers.some(row=>row.path===this.row.path||row.user_id===this.row.user_id))return Promise.resolve({data:null,error:{message:'conflict'}}).then(resolve,reject);tables.transfers.push({...this.row,created_at:new Date(now).toISOString(),checked_at:null,cleanup_requested:false});data=null;}
+   else {const rows=selected(this);if(this.action==='update')for(const row of rows)Object.assign(row,this.row);if(this.action==='delete')tables.transfers=tables.transfers.filter(row=>!rows.includes(row));data=this.single?rows[0]||null:rows;}
+   return Promise.resolve({data,error:null}).then(resolve,reject);
+  }catch(error){return Promise.reject(error).then(resolve,reject);}}
+ }
+ const result=()=>({document:structuredClone(completedProfile),completedAt:new Date(now).toISOString(),createdAt:new Date(now).toISOString(),updatedAt:new Date(now).toISOString(),photo:null});
+ const client={
+  from:table=>new Query(table),
+  rpc:async(name,args)=>{if(name==='save_member_profile'){const row=result();row.document=structuredClone(args.p_document);tables.profiles.set(args.p_user,row);return {data:structuredClone(row),error:null};}if(name==='get_member_profile'){const row=tables.profiles.get(args.p_user);if(!row)return {data:null,error:null};return {data:{...structuredClone(row),photo:structuredClone(tables.media.get(args.p_user)||null)},error:null};}if(name==='commit_member_profile_photo'){const transfer=tables.transfers.find(row=>row.path===args.p_path);if(control.failCommit){control.restoring=true;return {data:null,error:{message:'simulated DB failure'}};}tables.media.set(transfer.user_id,structuredClone(transfer.next_document));transfer.state='committed';return {data:structuredClone(transfer.next_document),error:null};}throw new Error(name);},
+  storage:{from:()=>({
+   upload:async(path,bytes)=>{if(control.restoring&&control.failRestore&&path.endsWith('/avatar.webp'))return {data:null,error:{message:'simulated restoration failure'}};objects.set(path,Buffer.from(bytes));return {data:{path},error:null};},
+   download:async path=>objects.has(path)?{data:new Blob([objects.get(path)]),error:null}:{data:null,error:{status:404}},
+   remove:async paths=>{for(const path of paths)objects.delete(path);return {data:paths,error:null};},
+  })},
+ };
+ const store=new SupabaseStore({env:{},ipSecret:'fixture'},{client,clock:()=>now});return {store,tables,objects,control,get now(){return now;},advance:value=>now+=value};
+}
+
+test('Supabase replacement commits metadata last and removes durable staging and backup objects',async()=>{
+ const f=supabaseProfileFixture();await f.store.saveProfile(member,completedProfile);
+ const first=await sharp({create:{width:320,height:300,channels:3,background:'teal'}}).png().toBuffer(),second=await sharp({create:{width:300,height:320,channels:3,background:'red'}}).png().toBuffer();
+ await f.store.replaceProfilePhoto(member,first);const committed=Buffer.from(f.objects.get(`profiles/${member}/avatar.webp`));
+ const photo=await f.store.replaceProfilePhoto(member,second);assert.equal(photo.path,`profiles/${member}/avatar.webp`);assert.notDeepEqual(f.objects.get(photo.path),committed);
+ assert.equal(f.tables.transfers.length,0);assert.deepEqual([...f.objects.keys()],[photo.path]);assert.deepEqual((await f.store.getProfile(member)).photo,photo);
+});
+
+test('Supabase replacement restores committed bytes after DB failure and keeps restoration failure retryable',async()=>{
+ const f=supabaseProfileFixture();await f.store.saveProfile(member,completedProfile);
+ const first=await sharp({create:{width:320,height:300,channels:3,background:'teal'}}).png().toBuffer(),second=await sharp({create:{width:300,height:320,channels:3,background:'red'}}).png().toBuffer();
+ const photo=await f.store.replaceProfilePhoto(member,first),committed=await f.store.readProfilePhoto(member,photo.path);f.control.failCommit=true;
+ await assert.rejects(()=>f.store.replaceProfilePhoto(member,second),error=>error.code==='STORE_UNAVAILABLE');assert.deepEqual(await f.store.readProfilePhoto(member,photo.path),committed);assert.equal(f.tables.transfers[0].state,'restored');
+ f.advance(3600000);await f.store.cleanupProfileMedia();assert.equal(f.tables.transfers.length,0);
+ f.control.restoring=false;f.control.failRestore=true;await assert.rejects(()=>f.store.replaceProfilePhoto(member,second),error=>error.code==='PROFILE_RESTORE_PENDING');assert.equal(f.tables.transfers[0].state,'restore_pending');
+ assert.deepEqual(await f.store.readProfilePhoto(member,photo.path),committed,'reads must use the durable backup while stable restoration is pending');
+});
+
+test('Supabase maintenance reconciles an interrupted overwrite from durable transfer state',async()=>{
+ const f=supabaseProfileFixture();await f.store.saveProfile(member,completedProfile);
+ const first=await sharp({create:{width:320,height:300,channels:3,background:'teal'}}).png().toBuffer(),second=await sharp({create:{width:300,height:320,channels:3,background:'red'}}).png().toBuffer();
+ const photo=await f.store.replaceProfilePhoto(member,first),committed=await f.store.readProfilePhoto(member,photo.path),stage=`profiles/${member}/staging/33333333-3333-4333-8333-333333333333.webp`,backup=`profiles/${member}/backup/33333333-3333-4333-8333-333333333333.webp`;
+ const nextBytes=(await f.store.replaceProfilePhoto(member,second),Buffer.from(f.objects.get(photo.path)));f.tables.media.set(member,photo);f.objects.set(photo.path,nextBytes);f.objects.set(backup,committed);f.objects.set(stage,nextBytes);f.tables.transfers.push({path:stage,user_id:member,stable_path:photo.path,backup_path:backup,state:'overwritten',previous_document:photo,next_document:{...photo,bytes:nextBytes.length},cleanup_requested:false,created_at:new Date(f.now-6*60*1000).toISOString(),checked_at:null});
+ assert.deepEqual(await f.store.readProfilePhoto(member,photo.path),committed,'uncommitted stable bytes must remain hidden behind the durable backup');await f.store.cleanupProfileMedia();assert.deepEqual(f.objects.get(photo.path),committed);assert.equal(f.tables.transfers[0].state,'restored');
+ f.objects.set(photo.path,nextBytes);assert.deepEqual(await f.store.readProfilePhoto(member,photo.path),committed,'a late overwrite stays hidden until delayed verification');f.advance(3600000);await f.store.cleanupProfileMedia();assert.deepEqual(f.objects.get(photo.path),committed);assert.equal(f.tables.transfers.length,0);assert.deepEqual([...f.objects.keys()],[photo.path]);
 });

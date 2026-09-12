@@ -34,7 +34,7 @@ create table public.member_profile_media_transfers (
  user_id uuid not null,
  stable_path text not null,
  backup_path text,
- state text not null default 'pending' check(state in ('pending','staged','backed_up','overwritten','committed','restore_pending','restored','discarded','deletion')),
+ state text not null default 'pending' check(state in ('pending','staged','backed_up','overwritten','committed','restore_pending','restored','discarded','deletion','deleted')),
  previous_document jsonb,
  next_document jsonb,
  cleanup_requested boolean not null default false,
@@ -83,6 +83,7 @@ create function public.save_member_profile(p_user uuid,p_document jsonb,p_comple
 language plpgsql security invoker set search_path='' as $$
 begin
  if jsonb_typeof(p_document)<>'object' then raise exception 'profile document must be an object';end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user::text,0));
  if exists(select 1 from public.revoked_accounts where user_id=p_user) then raise exception 'account revoked';end if;
  insert into public.member_profiles(user_id,document,completed_at)
  values(p_user,p_document,p_completed_at)
@@ -135,6 +136,7 @@ end $$;
 create or replace function public.block_account(p_user uuid) returns void
 language plpgsql security invoker set search_path='' as $$
 begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user::text,0));
  insert into public.revoked_accounts(user_id) values(p_user) on conflict do nothing;
  update public.analyses set revision=revision+1,document=jsonb_set(jsonb_set(document,'{deletedAt}',to_jsonb(now()::text)),'{revision}',to_jsonb(revision+1)) where document->>'userId'=p_user::text;
  perform public.delete_member_profile(p_user);
@@ -144,3 +146,35 @@ revoke all on function public.get_member_profile(uuid),public.save_member_profil
 grant execute on function public.get_member_profile(uuid),public.save_member_profile(uuid,jsonb,timestamptz),public.admin_get_member_profile(uuid),public.commit_member_profile_photo(text),public.delete_member_profile(uuid) to service_role;
 revoke all on function public.block_account(uuid) from public,anon,authenticated;
 grant execute on function public.block_account(uuid) to service_role;
+
+-- Extend the already-applied bounded runtime scheduler with profile-media work.
+create index member_profile_media_transfers_checked_idx on public.member_profile_media_transfers(checked_at nulls first);
+create function public.runtime_due_profile_media_transfers() returns setof public.member_profile_media_transfers language sql security invoker set search_path='' as $$
+ select * from public.member_profile_media_transfers where
+ ((cleanup_requested or state in ('committed','restore_pending','restored','discarded','deletion','deleted')) and (checked_at is null or checked_at<=now()-interval '1 hour')) or
+ (not cleanup_requested and state not in ('committed','restore_pending','restored','discarded','deletion','deleted') and created_at<=now()-interval '5 minutes')
+ order by checked_at nulls first,path limit 10;
+$$;
+create or replace function public.runtime_next_work(p_analytics boolean default true) returns jsonb language sql security invoker set search_path='' as $$
+ with work(at) as (
+ select case when status='pending' then now() else coalesce(lease_until,now()) end from public.jobs where status in ('pending','running')
+ union all select case when status='sending' then greatest(next_at,coalesce(lease_until,now())) else next_at end from public.analytics_outbox where p_analytics and status in ('pending','sending')
+ union all select now() where exists(select 1 from public.analyses where document->>'deletedAt' is not null or document->>'expiresAt'<=to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+ union all select retry_at from public.revoked_accounts where not auth_deleted
+ union all select coalesce(checked_at+interval '1 hour',now()) from public.storage_transfers where cleanup_requested
+ union all select now() where exists(select 1 from public.runtime_due_transfers())
+ union all select case when cleanup_requested or state in ('committed','restore_pending','restored','discarded','deletion','deleted') then coalesce(checked_at+interval '1 hour',now()) else created_at+interval '5 minutes' end from public.member_profile_media_transfers
+ union all select now() where exists(select 1 from public.runtime_due_profile_media_transfers())
+ union all select now() where exists(select 1 from public.ai_requests where started_at<now()-interval '30 days')
+ or exists(select 1 from public.ai_requests r where exists(select 1 from public.analyses a where a.id=r.analysis_id and (a.document->>'deletedAt' is not null or a.document->>'expiresAt'<=to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) or exists(select 1 from public.revoked_accounts a where a.user_id=r.user_id))
+ or exists(select 1 from public.admin_audit where created_at<now()-interval '30 days')
+ or exists(select 1 from public.analytics_outbox where created_at<now()-interval '30 days')
+ or exists(select 1 from public.analytics_sessions where created_at<now()-interval '30 days')
+ or exists(select 1 from public.events where created_at<now()-interval '30 days')
+ or exists(select 1 from public.guests where last_seen<now()-interval '30 days')
+ or exists(select 1 from public.daily_counters where day<(now() at time zone 'UTC')::date-2)
+ or exists(select 1 from public.shares where expires_at<=now())
+ ) select jsonb_build_object('delaySeconds',case when min(at) is null then null else greatest(0,ceil(extract(epoch from min(at)-now()))) end,'paid',exists(select 1 from public.jobs where status in ('pending','running'))) from work;
+$$;
+revoke all on function public.runtime_due_profile_media_transfers() from public,anon,authenticated;
+grant execute on function public.runtime_due_profile_media_transfers() to service_role;

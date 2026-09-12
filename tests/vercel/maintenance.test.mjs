@@ -44,5 +44,5 @@ test('production maintenance reconciles only due profile-media tombstones',async
   {path:preserved,user_id:'22222222-2222-4222-8222-222222222222',stable_path:'profiles/22222222-2222-4222-8222-222222222222/avatar.webp',backup_path:null,state:'staged',cleanup_requested:false,created_at:new Date(f.now).toISOString()},
  );f.objects.add(removed);f.objects.add(preserved);
  await maintainRuntime(f.store);
- assert.deepEqual([...f.objects],[preserved]);assert.deepEqual(f.tables.member_profile_media_transfers.map(r=>r.path),[preserved]);assert.equal(f.trace.some(r=>r.action==='auth'),false);
+ assert.deepEqual([...f.objects],[preserved]);assert.deepEqual(f.tables.member_profile_media_transfers.map(r=>r.path),[removed,preserved]);assert.equal(f.tables.member_profile_media_transfers[0].state,'deleted');assert.equal(f.trace.some(r=>r.action==='auth'),false);
 });

@@ -1,15 +1,21 @@
 -- Verification body: run after BEGIN + local-only.sql in hair_sql_verify only.
 -- The invoking command appends ROLLBACK, so functions and fixtures never persist.
 insert into auth.users(id,instance_id,aud,role,email,encrypted_password,confirmed_at,created_at,updated_at)
-values('33333333-3333-4333-8333-333333333333','00000000-0000-0000-0000-000000000000','authenticated','authenticated','profile-fixture@example.test','',now(),now(),now());
+values
+('33333333-3333-4333-8333-333333333333','00000000-0000-0000-0000-000000000000','authenticated','authenticated','profile-fixture@example.test','',now(),now(),now()),
+('55555555-5555-4555-8555-555555555555','00000000-0000-0000-0000-000000000000','authenticated','authenticated','profile-blocked@example.test','',now(),now(),now());
 set local role service_role;
 do $$
 declare
  profile_id uuid:='33333333-3333-4333-8333-333333333333';
+ blocked_id uuid:='55555555-5555-4555-8555-555555555555';
  saved jsonb;
  removed text[];
  cross_user_rejected boolean:=false;
+ blocked_save_rejected boolean:=false;
  scheduled jsonb;
+ save_definition text;
+ block_definition text;
 begin
  saved:=public.save_member_profile(profile_id,'{"nickname":"fixture"}'::jsonb,null);
  if saved->'document'->>'nickname'<>'fixture' or saved->>'completedAt' is not null then raise exception 'Incomplete profile save failed';end if;
@@ -33,6 +39,16 @@ begin
  perform public.save_member_profile(profile_id,'{"nickname":"fixture"}'::jsonb,null);
  perform public.block_account(profile_id);
  if not exists(select 1 from public.revoked_accounts where user_id=profile_id) or public.get_member_profile(profile_id) is not null then raise exception 'Service-role account block did not revoke and delete profile';end if;
+ perform public.block_account(blocked_id);
+ begin
+  perform public.save_member_profile(blocked_id,'{"nickname":"too-late"}'::jsonb,null);
+ exception when others then blocked_save_rejected:=true;
+ end;
+ if not blocked_save_rejected or public.get_member_profile(blocked_id) is not null then raise exception 'Profile save resurrected a previously revoked account';end if;
+ save_definition:=pg_get_functiondef('public.save_member_profile(uuid,jsonb,timestamp with time zone)'::regprocedure);
+ block_definition:=pg_get_functiondef('public.block_account(uuid)'::regprocedure);
+ if strpos(save_definition,'pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user::text,0))')=0 or strpos(block_definition,'pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user::text,0))')=0 then raise exception 'Profile save and account block do not share the per-user transaction lock';end if;
+ if strpos(save_definition,'pg_advisory_xact_lock')>strpos(save_definition,'exists(select 1 from public.revoked_accounts') or strpos(block_definition,'pg_advisory_xact_lock')>strpos(block_definition,'insert into public.revoked_accounts') then raise exception 'Per-user lock is acquired after mutable account state';end if;
  raise notice 'PASS: service-role profile create/read/update/admin lookup/delete and durable media cleanup';
 end $$;
 do $$

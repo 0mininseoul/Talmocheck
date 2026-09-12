@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {SupabaseStore,DAY} from '../../server/store.mjs';
 import {maintainRuntime} from '../../server/runtime-maintenance.mjs';
 function fixture(){
- const now=Date.now(),tables={analyses:[],photos:[],storage_transfers:[],revoked_accounts:[]},objects=new Set(),trace=[];
+ const now=Date.now(),tables={analyses:[],photos:[],storage_transfers:[],member_profile_media_transfers:[],revoked_accounts:[]},objects=new Set(),trace=[];
  class Query{
   constructor(table){this.table=table;this.filters=[];this.action='select';this.max=Infinity;}
   select(){return this;}update(row){this.action='update';this.row=row;return this;}delete(){this.action='delete';return this;}
@@ -36,4 +36,13 @@ test('production maintenance persists account retry deadline before external Aut
  await assert.rejects(maintainRuntime(f.store),/Auth transport failed/);
  assert.equal(f.tables.revoked_accounts[0].retry_at,new Date(f.now+3600000).toISOString());assert.equal(f.tables.revoked_accounts[0].auth_deleted,false);
  assert.deepEqual(f.trace.map(r=>r.action),['update','auth']);
+});
+test('production maintenance reconciles only due profile-media tombstones',async()=>{
+ const f=fixture(),removed=`profiles/11111111-1111-4111-8111-111111111111/avatar.webp`,preserved=`profiles/22222222-2222-4222-8222-222222222222/staging/33333333-3333-4333-8333-333333333333.webp`;
+ f.tables.member_profile_media_transfers.push(
+  {path:removed,user_id:'11111111-1111-4111-8111-111111111111',state:'settled',cleanup_requested:true,created_at:new Date(f.now).toISOString()},
+  {path:preserved,user_id:'22222222-2222-4222-8222-222222222222',state:'settled',cleanup_requested:false,created_at:new Date(f.now).toISOString()},
+ );f.objects.add(removed);f.objects.add(preserved);
+ await maintainRuntime(f.store);
+ assert.deepEqual([...f.objects],[preserved]);assert.deepEqual(f.tables.member_profile_media_transfers.map(r=>r.path),[preserved]);assert.equal(f.trace.some(r=>r.action==='auth'),false);
 });

@@ -22,6 +22,8 @@ export async function maintainRuntime(store,{budgetMs=35000}={}){
     else checked(await client.from('storage_transfers').update({checked_at:now}).eq('path',row.path));
   }
   if(Date.now()>=deadline)return;
+  await store.cleanupProfileMedia(undefined,{deadline});
+  if(Date.now()>=deadline)return;
   const revoked=checked(await client.from('revoked_accounts').select('user_id').eq('auth_deleted',false).lte('retry_at',now).order('retry_at').limit(5));
   for(const row of revoked){
     if(Date.now()>=deadline)return;

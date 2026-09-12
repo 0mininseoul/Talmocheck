@@ -1,10 +1,37 @@
 import {randomUUID,randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import {createClient} from '@supabase/supabase-js';
+import sharp from 'sharp';
 import {AppError} from './domain.mjs';
 export const DAY=86400000,clone=value=>structuredClone(value);
 const missing=()=>new AppError('NOT_FOUND','결과를 찾을 수 없거나 보관기간이 끝났어요.',404);
+const PROFILE_KEYS=['nickname','email','name','gender','birthyear','phoneNumber','profileImageSource','termsAccepted','privacyAccepted'];
+const PROFILE_TEXT_LIMITS={nickname:20,email:254,name:50,gender:6,birthyear:4,phoneNumber:16,profileImageSource:10};
+const profileUser=value=>{if(typeof value!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value))throw new AppError('INVALID_PROFILE','회원 정보를 확인해주세요.');return value.toLowerCase();};
+function profileDocument(value){
+ if(!value||typeof value!=='object'||Array.isArray(value))throw new AppError('INVALID_PROFILE','회원 정보를 확인해주세요.');
+ const document={};
+ for(const key of PROFILE_KEYS)if(Object.hasOwn(value,key)){
+  const item=value[key];
+  if(key.endsWith('Accepted')){if(typeof item!=='boolean')throw new AppError('INVALID_PROFILE','회원 정보를 확인해주세요.');document[key]=item;continue;}
+  if(typeof item!=='string')throw new AppError('INVALID_PROFILE','회원 정보를 확인해주세요.');
+  const text=item.normalize('NFC').trim();if(!text||[...text].length>PROFILE_TEXT_LIMITS[key]||/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}<>]/u.test(text))throw new AppError('INVALID_PROFILE','회원 정보를 확인해주세요.');document[key]=text;
+ }
+ return document;
+}
+const completeProfile=document=>PROFILE_KEYS.every(key=>Object.hasOwn(document,key))&&document.termsAccepted===true&&document.privacyAccepted===true;
+const profilePath=userId=>`profiles/${profileUser(userId)}/avatar.webp`;
+async function normalizeProfilePhoto(value){
+ if(!Buffer.isBuffer(value)||!value.length||value.length>10*1024*1024)throw new AppError('IMAGE_SIZE','프로필 사진은 10MB 이하로 올려주세요.',413);
+ try{
+  const source=sharp(value,{limitInputPixels:40_000_000,failOn:'warning',animated:false}),metadata=await source.metadata();
+  if(!['jpeg','png','webp','heif'].includes(metadata.format)||metadata.pages>1||metadata.width<32||metadata.height<32)throw new Error('format');
+  let bytes;for(const quality of [82,76,70,64]){bytes=await source.clone().rotate().resize({width:512,height:512,fit:'inside',withoutEnlargement:true}).webp({quality}).toBuffer();if(bytes.length<=512*1024)break;}
+  if(bytes.length>512*1024)throw new AppError('IMAGE_TOO_COMPLEX','용량이 더 작은 프로필 사진으로 다시 올려주세요.');
+  const normalized=await sharp(bytes).metadata();return {bytes,width:normalized.width,height:normalized.height,mime:'image/webp'};
+ }catch(error){if(error instanceof AppError)throw error;throw new AppError('INVALID_IMAGE','손상되었거나 읽기 어려운 프로필 사진이에요.');}
+}
 export class MemoryStore {
-  constructor({clock=()=>Date.now()}={}) { this.clock=clock;this.analyses=new Map();this.jobs=new Map();this.objects=new Map();this.guests=new Map();this.shares=new Map();this.counters=new Map();this.events=new Set();this.signingKey=randomBytes(32); }
+  constructor({clock=()=>Date.now()}={}) { this.clock=clock;this.analyses=new Map();this.jobs=new Map();this.objects=new Map();this.guests=new Map();this.shares=new Map();this.counters=new Map();this.events=new Set();this.profiles=new Map();this.profileMedia=new Map();this.profileObjects=new Map();this.profileStages=new Map();this.signingKey=randomBytes(32); }
   async guest(hash) { this.guests.set(hash,this.clock()); }
   async get(id) { const a=this.analyses.get(id); return a?clone(a):null; }
   async insert(a) { this.analyses.set(a.id,clone({...a,revision:0})); }
@@ -24,14 +51,54 @@ export class MemoryStore {
   async addShare(share) {const previous=[...this.shares.values()].find(s=>s.analysisId===share.analysisId&&s.audience===share.audience);if(previous&&['title','description','expiresAt'].every(key=>previous[key]===share[key]))return clone(previous);if(previous)this.shares.delete(previous.token);this.shares.set(share.token,clone(share));return clone(share); }
   async getShare(token) {const s=this.shares.get(token);if(!s||Date.parse(s.expiresAt)<=this.clock())return null;const a=this.analyses.get(s.analysisId);return a&&!a.deletedAt&&Date.parse(a.expiresAt)>this.clock()?clone(s):null;}
   async event(event) { this.events.add(event.eventId); }
-  async deleteAccount(userId) { for(const a of this.analyses.values())if(a.userId===userId){a.deletedAt=new Date(this.clock()).toISOString();a.revision++;} }
-  async cleanup() {let removed=0;for(const [id,a] of this.analyses)if(a.deletedAt||Date.parse(a.expiresAt)<=this.clock()){await this.removeObjects([...this.objects].filter(([,o])=>o.analysisId===id).map(([p])=>p));this.analyses.delete(id);for(const [key,j] of this.jobs)if(j.analysisId===id)this.jobs.delete(key);for(const [key,s] of this.shares)if(s.analysisId===id)this.shares.delete(key);removed++;}for(const [path,o] of this.objects){const a=this.analyses.get(o.analysisId);const active=[...(a?.photos||[]).flatMap(p=>[p.path,p.thumbnailPath]),a?.report?.character?.path];if(Date.parse(o.expiresAt)<=this.clock()||o.createdAt<this.clock()-DAY&&!active.includes(path))this.objects.delete(path);}for(const [h,t] of this.guests)if(t<this.clock()-30*DAY)this.guests.delete(h);for(const key of this.counters.keys())if(key.slice(0,10)<new Date(this.clock()-2*DAY).toISOString().slice(0,10))this.counters.delete(key);return removed; }
+  async getProfile(userId){const id=profileUser(userId),row=this.profiles.get(id);if(!row)return null;return clone({...row,photo:this.profileMedia.get(id)||null});}
+  async saveProfile(userId,value){const id=profileUser(userId),document=profileDocument(value),at=new Date(this.clock()).toISOString(),old=this.profiles.get(id);const row={document,completedAt:old?.completedAt||(completeProfile(document)?at:null),createdAt:old?.createdAt||at,updatedAt:at};this.profiles.set(id,clone(row));return this.getProfile(id);}
+  async commitProfilePhoto(path,bytes){this.profileObjects.set(path,{bytes:Buffer.from(bytes),createdAt:this.clock()});}
+  async replaceProfilePhoto(userId,value){
+   const id=profileUser(userId),path=profilePath(id),image=await normalizeProfilePhoto(value),stage=`profiles/${id}/staging/${randomUUID()}.webp`,previousObject=this.profileObjects.get(path),previousMedia=this.profileMedia.get(id),at=new Date(this.clock()).toISOString();
+   this.profileStages.set(stage,{bytes:Buffer.from(image.bytes),createdAt:this.clock()});
+   try{await this.commitProfilePhoto(path,image.bytes);const photo={path,mime:image.mime,width:image.width,height:image.height,bytes:image.bytes.length,updatedAt:at};this.profileMedia.set(id,photo);return clone(photo);}
+   catch(error){if(previousObject)this.profileObjects.set(path,previousObject);else this.profileObjects.delete(path);if(previousMedia)this.profileMedia.set(id,previousMedia);else this.profileMedia.delete(id);throw error;}
+   finally{this.profileStages.delete(stage);}
+  }
+  async readProfilePhoto(userId,path){const id=profileUser(userId),expected=profilePath(id),media=this.profileMedia.get(id),object=this.profileObjects.get(expected);if(path!==expected||media?.path!==expected||!object)throw missing();return Buffer.from(object.bytes);}
+  async deleteProfile(userId){const id=profileUser(userId),path=this.profileMedia.get(id)?.path||profilePath(id);this.profiles.delete(id);this.profileMedia.delete(id);this.profileObjects.delete(path);for(const key of this.profileStages.keys())if(key.startsWith(`profiles/${id}/staging/`))this.profileStages.delete(key);}
+  async deleteAccount(userId) { for(const a of this.analyses.values())if(a.userId===userId){a.deletedAt=new Date(this.clock()).toISOString();a.revision++;}await this.deleteProfile(userId); }
+  async cleanup() {let removed=0;for(const [id,a] of this.analyses)if(a.deletedAt||Date.parse(a.expiresAt)<=this.clock()){await this.removeObjects([...this.objects].filter(([,o])=>o.analysisId===id).map(([p])=>p));this.analyses.delete(id);for(const [key,j] of this.jobs)if(j.analysisId===id)this.jobs.delete(key);for(const [key,s] of this.shares)if(s.analysisId===id)this.shares.delete(key);removed++;}for(const [path,o] of this.objects){const a=this.analyses.get(o.analysisId);const active=[...(a?.photos||[]).flatMap(p=>[p.path,p.thumbnailPath]),a?.report?.character?.path];if(Date.parse(o.expiresAt)<=this.clock()||o.createdAt<this.clock()-DAY&&!active.includes(path))this.objects.delete(path);}for(const [path] of this.profileObjects)if(![...this.profileMedia.values()].some(media=>media.path===path))this.profileObjects.delete(path);for(const [path,stage] of this.profileStages)if(stage.createdAt<this.clock()-DAY)this.profileStages.delete(path);for(const [h,t] of this.guests)if(t<this.clock()-30*DAY)this.guests.delete(h);for(const key of this.counters.keys())if(key.slice(0,10)<new Date(this.clock()-2*DAY).toISOString().slice(0,10))this.counters.delete(key);return removed; }
 }
 function check(result) { if(result.error)throw new AppError('STORE_UNAVAILABLE','저장소 연결을 확인하고 잠시 뒤 다시 시도해주세요.',503);return result.data; }
 export class SupabaseStore {
   constructor(config,{client,clock=()=>Date.now()}={}) {this.clock=clock;this.client=client||createClient(config.env.SUPABASE_URL,config.env.SUPABASE_SECRET_KEY,{auth:{persistSession:false,autoRefreshToken:false},...(config.env.VERCEL==='1'?{global:{fetch:(url,options={})=>fetch(url,{...options,signal:options.signal?AbortSignal.any([options.signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)})}}:{})});this.bucket='analysis-private';this.signingKey=config.ipSecret;}
   async rpc(name,args) {return check(await this.client.rpc(name,args));}
   async guest(hash) {check(await this.client.from('guests').upsert({token_hash:hash,last_seen:new Date().toISOString()}));}
+  async getProfile(userId){return clone(await this.rpc('get_member_profile',{p_user:profileUser(userId)}));}
+  async saveProfile(userId,value){const id=profileUser(userId),document=profileDocument(value),completedAt=completeProfile(document)?new Date(this.clock()).toISOString():null;return clone(await this.rpc('save_member_profile',{p_user:id,p_document:document,p_completed_at:completedAt}));}
+  async replaceProfilePhoto(userId,value){
+    const id=profileUser(userId),path=profilePath(id),stage=`profiles/${id}/staging/${randomUUID()}.webp`,image=await normalizeProfilePhoto(value),at=new Date(this.clock()).toISOString();let previous=null,finalAttempted=false;
+    check(await this.client.from('member_profile_media_transfers').insert({path:stage,user_id:id,state:'pending'}));
+    try{
+      check(await this.client.storage.from(this.bucket).upload(stage,image.bytes,{contentType:'image/webp',upsert:false,cacheControl:'0'}));
+      check(await this.client.from('member_profile_media_transfers').update({state:'settled'}).eq('path',stage));
+      const profile=await this.getProfile(id);
+      if(profile?.photo?.path===path){const result=await this.client.storage.from(this.bucket).download(path);if(result.error)throw new AppError('STORE_UNAVAILABLE','저장소 연결을 확인하고 잠시 뒤 다시 시도해주세요.',503);previous=Buffer.from(await result.data.arrayBuffer());}
+      finalAttempted=true;check(await this.client.storage.from(this.bucket).upload(path,image.bytes,{contentType:'image/webp',upsert:true,cacheControl:'0'}));
+      const photo={path,mime:'image/webp',width:image.width,height:image.height,bytes:image.bytes.length,updatedAt:at};
+      check(await this.client.from('member_profile_media').upsert({user_id:id,path,width:image.width,height:image.height,byte_size:image.bytes.length,mime_type:'image/webp',updated_at:at}));
+      const removal=await this.client.storage.from(this.bucket).remove([stage]);if(!removal.error)check(await this.client.from('member_profile_media_transfers').delete().eq('path',stage));else check(await this.client.from('member_profile_media_transfers').update({cleanup_requested:true,checked_at:at}).eq('path',stage));
+      return photo;
+    }catch(error){
+      if(finalAttempted){try{if(previous)check(await this.client.storage.from(this.bucket).upload(path,previous,{contentType:'image/webp',upsert:true,cacheControl:'0'}));else check(await this.client.storage.from(this.bucket).remove([path]));}catch{}}
+      try{check(await this.client.from('member_profile_media_transfers').update({cleanup_requested:true,checked_at:at}).eq('path',stage));const removal=await this.client.storage.from(this.bucket).remove([stage]);if(!removal.error)check(await this.client.from('member_profile_media_transfers').delete().eq('path',stage));}catch{}
+      throw error;
+    }
+  }
+  async readProfilePhoto(userId,path){const id=profileUser(userId),expected=profilePath(id),profile=await this.getProfile(id);if(path!==expected||profile?.photo?.path!==expected)throw missing();const blob=check(await this.client.storage.from(this.bucket).download(expected));return Buffer.from(await blob.arrayBuffer());}
+  async cleanupProfileMedia(userId,{deadline=Infinity}={}){
+    let query=this.client.from('member_profile_media_transfers').select('path,user_id,state,cleanup_requested,created_at').order('checked_at',{nullsFirst:true}).limit(100);if(userId)query=query.eq('user_id',profileUser(userId));
+    const rows=check(await query),cutoff=this.clock()-DAY;
+    for(const row of rows){if(Date.now()>=deadline)break;if(!row.cleanup_requested&&Date.parse(row.created_at)>=cutoff)continue;const result=await this.client.storage.from(this.bucket).remove([row.path]);if(result.error)continue;check(await this.client.from('member_profile_media_transfers').delete().eq('path',row.path));}
+  }
+  async deleteProfile(userId){const id=profileUser(userId);await this.rpc('delete_member_profile',{p_user:id});try{await this.cleanupProfileMedia(id);}catch{}}
   async get(id) {return check(await this.client.from('analyses').select('document,revision').eq('id',id).maybeSingle())?.document??null;}
   async insert(a) {check(await this.client.from('analyses').insert({id:a.id,document:{...a,revision:0},revision:0}));}
   async modify(id,fn) {for(let attempt=0;attempt<8;attempt++){const a=await this.get(id);if(!a)throw missing();const rev=a.revision,jobs=[];await fn(a,jobs);a.revision=rev+1;if(await this.rpc('save_analysis',{p_id:id,p_revision:rev,p_document:a,p_jobs:jobs,p_job_id:null,p_lease:null,p_retry:false}))return a;}throw new AppError('CONFLICT','변경 중인 결과예요. 다시 시도해주세요.',409);}
@@ -88,7 +155,7 @@ export class SupabaseStore {
   async addShare(s) {return this.rpc('save_share',{p_document:s});}
   async getShare(token) {const row=check(await this.client.from('shares').select('document').eq('token',token).gt('expires_at',new Date().toISOString()).maybeSingle());if(!row)return null;const a=await this.get(row.document.analysisId);return a&&!a.deletedAt&&Date.parse(a.expiresAt)>Date.now()?row.document:null;}
   async event(e) {check(await this.client.from('events').upsert({event_id:e.eventId,name:e.name,analysis_id:e.analysisId||null},{onConflict:'event_id',ignoreDuplicates:true}));}
-  async deleteAccount(userId) {await this.rpc('block_account',{p_user:userId});}
-  async cleanup() {const rows=check(await this.client.from('analyses').select('id,document').or(`document->>deletedAt.not.is.null,document->>expiresAt.lte.${new Date().toISOString()}`).limit(100));let removed=0;for(const row of rows){const a=row.document;if(!a.deletedAt&&Date.parse(a.expiresAt)>Date.now())continue;const files=check(await this.client.from('photos').select('path').eq('analysis_id',row.id));const transfers=check(await this.client.from('storage_transfers').select('path').eq('analysis_id',row.id));await this.removeObjects([...new Set([...files,...transfers].map(f=>f.path))]);check(await this.client.from('analyses').delete().eq('id',row.id));removed++;}const orphans=check(await this.client.from('photos').select('path,analysis_id,created_at').lt('created_at',new Date(Date.now()-DAY).toISOString()));for(const o of orphans){const a=await this.get(o.analysis_id);const paths=[...(a?.photos||[]).flatMap(p=>[p.path,p.thumbnailPath]),a?.report?.character?.path];if(!paths.includes(o.path))await this.removeObjects([o.path]);}await this.cleanupUploads();const revoked=check(await this.client.from('revoked_accounts').select('user_id').eq('auth_deleted',false));for(const row of revoked){const result=await this.client.auth.admin.deleteUser(row.user_id);if(!result.error)check(await this.client.from('revoked_accounts').update({auth_deleted:true}).eq('user_id',row.user_id));}await this.rpc('prune_metadata',{});return removed;}
+  async deleteAccount(userId) {const id=profileUser(userId);await this.rpc('block_account',{p_user:id});try{await this.cleanupProfileMedia(id);}catch{}}
+  async cleanup() {const rows=check(await this.client.from('analyses').select('id,document').or(`document->>deletedAt.not.is.null,document->>expiresAt.lte.${new Date().toISOString()}`).limit(100));let removed=0;for(const row of rows){const a=row.document;if(!a.deletedAt&&Date.parse(a.expiresAt)>Date.now())continue;const files=check(await this.client.from('photos').select('path').eq('analysis_id',row.id));const transfers=check(await this.client.from('storage_transfers').select('path').eq('analysis_id',row.id));await this.removeObjects([...new Set([...files,...transfers].map(f=>f.path))]);check(await this.client.from('analyses').delete().eq('id',row.id));removed++;}const orphans=check(await this.client.from('photos').select('path,analysis_id,created_at').lt('created_at',new Date(Date.now()-DAY).toISOString()));for(const o of orphans){const a=await this.get(o.analysis_id);const paths=[...(a?.photos||[]).flatMap(p=>[p.path,p.thumbnailPath]),a?.report?.character?.path];if(!paths.includes(o.path))await this.removeObjects([o.path]);}await this.cleanupUploads();await this.cleanupProfileMedia();const revoked=check(await this.client.from('revoked_accounts').select('user_id').eq('auth_deleted',false));for(const row of revoked){const result=await this.client.auth.admin.deleteUser(row.user_id);if(!result.error)check(await this.client.from('revoked_accounts').update({auth_deleted:true}).eq('user_id',row.user_id));}await this.rpc('prune_metadata',{});return removed;}
 }
 export function assertOwner(a,identity,now=Date.now()) {if(!a||a.deletedAt||Date.parse(a.expiresAt)<=now||!(identity.userId&&a.userId===identity.userId||!a.userId&&a.guestHash===identity.guestHash))throw missing();return a;}

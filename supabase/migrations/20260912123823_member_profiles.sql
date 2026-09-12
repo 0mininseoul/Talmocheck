@@ -1,0 +1,118 @@
+-- Member PII is server-only and deliberately separate from analysis documents,
+-- operational events, AI request ledgers, and aggregate reporting.
+create table public.member_profiles (
+ user_id uuid primary key references auth.users(id) on delete cascade,
+ document jsonb not null check(
+  jsonb_typeof(document)='object' and
+  document-array['nickname','email','name','gender','birthyear','phoneNumber','profileImageSource','termsAccepted','privacyAccepted']='{}'::jsonb and
+  octet_length(document::text)<=4096
+ ),
+ completed_at timestamptz,
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now()
+);
+
+-- Profile media has no analysis expiry. The stable path is constrained to its
+-- owning Auth user and the existing bucket remains private.
+create table public.member_profile_media (
+ user_id uuid primary key references public.member_profiles(user_id) on delete cascade,
+ path text not null unique,
+ width integer not null check(width between 1 and 512),
+ height integer not null check(height between 1 and 512),
+ byte_size integer not null check(byte_size between 1 and 524288),
+ mime_type text not null check(mime_type='image/webp'),
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now(),
+ check(path='profiles/'||user_id::text||'/avatar.webp')
+);
+
+-- This ledger intentionally has no cascading FK. It retains deletion and
+-- ambiguous-upload tombstones after profile/Auth rows disappear so cleanup can
+-- keep retrying physical Storage removal.
+create table public.member_profile_media_transfers (
+ path text primary key,
+ user_id uuid not null,
+ state text not null default 'pending' check(state in ('pending','settled')),
+ cleanup_requested boolean not null default false,
+ created_at timestamptz not null default now(),
+ checked_at timestamptz,
+ check(
+  path='profiles/'||user_id::text||'/avatar.webp' or
+  path ~ ('^profiles/'||user_id::text||'/staging/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.webp$')
+ )
+);
+create index member_profile_media_transfer_cleanup_idx on public.member_profile_media_transfers(cleanup_requested,checked_at nulls first);
+create index member_profile_media_transfer_user_idx on public.member_profile_media_transfers(user_id);
+
+do $$ declare table_name text;begin
+ foreach table_name in array array['member_profiles','member_profile_media','member_profile_media_transfers'] loop
+  execute format('alter table public.%I enable row level security',table_name);
+  execute format('revoke all on public.%I from public,anon,authenticated',table_name);
+  execute format('grant all on public.%I to service_role',table_name);
+ end loop;
+end $$;
+
+update storage.buckets set public=false where id='analysis-private';
+
+create function public.get_member_profile(p_user uuid) returns jsonb
+language sql stable security invoker set search_path='' as $$
+ select case when p.user_id is null then null else jsonb_build_object(
+  'document',p.document,
+  'completedAt',p.completed_at,
+  'createdAt',p.created_at,
+  'updatedAt',p.updated_at,
+  'photo',case when m.user_id is null then null else jsonb_build_object(
+   'path',m.path,'mime',m.mime_type,'width',m.width,'height',m.height,
+   'bytes',m.byte_size,'updatedAt',m.updated_at
+  ) end
+ ) end
+ from (select 1) seed
+ left join public.member_profiles p on p.user_id=p_user
+ left join public.member_profile_media m on m.user_id=p_user
+$$;
+
+create function public.save_member_profile(p_user uuid,p_document jsonb,p_completed_at timestamptz) returns jsonb
+language plpgsql security invoker set search_path='' as $$
+begin
+ if jsonb_typeof(p_document)<>'object' then raise exception 'profile document must be an object';end if;
+ if exists(select 1 from public.revoked_accounts where user_id=p_user) then raise exception 'account revoked';end if;
+ insert into public.member_profiles(user_id,document,completed_at)
+ values(p_user,p_document,p_completed_at)
+ on conflict(user_id) do update set
+  document=excluded.document,
+  completed_at=coalesce(public.member_profiles.completed_at,excluded.completed_at),
+  updated_at=now();
+ return public.get_member_profile(p_user);
+end $$;
+
+create function public.admin_get_member_profile(p_user uuid) returns jsonb
+language sql stable security invoker set search_path='' as $$
+ select public.get_member_profile(p_user)
+$$;
+
+create function public.delete_member_profile(p_user uuid) returns text[]
+language plpgsql security invoker set search_path='' as $$
+declare paths text[];
+begin
+ select coalesce(array_agg(path order by path),array[]::text[]) into paths
+ from public.member_profile_media where user_id=p_user;
+ insert into public.member_profile_media_transfers(path,user_id,state,cleanup_requested,checked_at)
+ select path,user_id,'settled',true,now() from public.member_profile_media where user_id=p_user
+ on conflict(path) do update set user_id=excluded.user_id,state='settled',cleanup_requested=true,checked_at=now();
+ delete from public.member_profile_media where user_id=p_user;
+ delete from public.member_profiles where user_id=p_user;
+ return paths;
+end $$;
+
+create or replace function public.block_account(p_user uuid) returns void
+language plpgsql security invoker set search_path='' as $$
+begin
+ insert into public.revoked_accounts(user_id) values(p_user) on conflict do nothing;
+ update public.analyses set revision=revision+1,document=jsonb_set(jsonb_set(document,'{deletedAt}',to_jsonb(now()::text)),'{revision}',to_jsonb(revision+1)) where document->>'userId'=p_user::text;
+ perform public.delete_member_profile(p_user);
+end $$;
+
+revoke all on function public.get_member_profile(uuid),public.save_member_profile(uuid,jsonb,timestamptz),public.admin_get_member_profile(uuid),public.delete_member_profile(uuid) from public,anon,authenticated;
+grant execute on function public.get_member_profile(uuid),public.save_member_profile(uuid,jsonb,timestamptz),public.admin_get_member_profile(uuid),public.delete_member_profile(uuid) to service_role;
+revoke all on function public.block_account(uuid) from public,anon,authenticated;
+grant execute on function public.block_account(uuid) to service_role;

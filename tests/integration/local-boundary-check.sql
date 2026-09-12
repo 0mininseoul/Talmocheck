@@ -1,6 +1,31 @@
 -- Verification body: run after BEGIN + local-only.sql in hair_sql_verify only.
 -- The invoking command appends ROLLBACK, so functions and fixtures never persist.
+insert into auth.users(id,instance_id,aud,role,email,encrypted_password,confirmed_at,created_at,updated_at)
+values('33333333-3333-4333-8333-333333333333','00000000-0000-0000-0000-000000000000','authenticated','authenticated','profile-fixture@example.test','',now(),now(),now());
 set local role service_role;
+do $$
+declare
+ profile_id uuid:='33333333-3333-4333-8333-333333333333';
+ saved jsonb;
+ removed text[];
+ cross_user_rejected boolean:=false;
+begin
+ saved:=public.save_member_profile(profile_id,'{"nickname":"fixture"}'::jsonb,null);
+ if saved->'document'->>'nickname'<>'fixture' or saved->>'completedAt' is not null then raise exception 'Incomplete profile save failed';end if;
+ saved:=public.save_member_profile(profile_id,'{"nickname":"fixture","email":"profile-fixture@example.test","name":"Fixture Member","gender":"male","birthyear":"1990","phoneNumber":"+821012345678","profileImageSource":"kakao","termsAccepted":true,"privacyAccepted":true}'::jsonb,now());
+ if saved->>'completedAt' is null or public.admin_get_member_profile(profile_id) is distinct from public.get_member_profile(profile_id) then raise exception 'Completed/admin profile lookup failed';end if;
+ insert into public.member_profile_media(user_id,path,width,height,byte_size,mime_type)
+ values(profile_id,'profiles/'||profile_id::text||'/avatar.webp',256,256,123,'image/webp');
+ begin
+  update public.member_profile_media set path='profiles/44444444-4444-4444-8444-444444444444/avatar.webp' where user_id=profile_id;
+ exception when check_violation then cross_user_rejected:=true;
+ end;
+ if not cross_user_rejected then raise exception 'Cross-user profile path accepted';end if;
+ removed:=public.delete_member_profile(profile_id);
+ if removed<>array['profiles/'||profile_id::text||'/avatar.webp'] or public.get_member_profile(profile_id) is not null then raise exception 'Profile delete failed';end if;
+ if not exists(select 1 from public.member_profile_media_transfers where user_id=profile_id and cleanup_requested) then raise exception 'Profile object cleanup tombstone missing';end if;
+ raise notice 'PASS: service-role profile create/read/update/admin lookup/delete and durable media cleanup';
+end $$;
 do $$
 declare
  older_id uuid:=gen_random_uuid();
@@ -63,4 +88,30 @@ begin
   raise exception 'Fixture-only RPC exposed to public roles';
  end if;
  raise notice 'PASS: fixture RPCs remain service-role only';
+end $$;
+do $$
+declare privilege text;role_name text;function_signature text;
+begin
+ foreach privilege in array array['SELECT','INSERT','UPDATE','DELETE'] loop
+  if has_table_privilege('anon','public.member_profiles',privilege) or
+     has_table_privilege('authenticated','public.member_profiles',privilege) or
+     has_table_privilege('anon','public.member_profile_media',privilege) or
+     has_table_privilege('authenticated','public.member_profile_media',privilege) or
+     has_table_privilege('anon','public.member_profile_media_transfers',privilege) or
+     has_table_privilege('authenticated','public.member_profile_media_transfers',privilege) then
+   raise exception 'Profile table privilege % exposed to public roles',privilege;
+  end if;
+ end loop;
+ foreach role_name in array array['anon','authenticated'] loop
+  foreach function_signature in array array['public.get_member_profile(uuid)','public.save_member_profile(uuid,jsonb,timestamp with time zone)','public.delete_member_profile(uuid)','public.admin_get_member_profile(uuid)'] loop
+   if has_function_privilege(role_name,function_signature,'EXECUTE') then raise exception 'Private profile RPC % exposed to %',function_signature,role_name;end if;
+  end loop;
+ end loop;
+ if not has_table_privilege('service_role','public.member_profiles','SELECT') or
+    not has_function_privilege('service_role','public.save_member_profile(uuid,jsonb,timestamp with time zone)','EXECUTE') then
+  raise exception 'Service role profile access missing';
+ end if;
+ if exists(select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relname=any(array['member_profiles','member_profile_media','member_profile_media_transfers']) and not c.relrowsecurity) then raise exception 'Profile table missing RLS';end if;
+ if (select b.public from storage.buckets b where b.id='analysis-private') is distinct from false then raise exception 'Profile bucket is public or missing';end if;
+ raise notice 'PASS: member profile tables and RPCs remain service-role only';
 end $$;

@@ -19,6 +19,7 @@ test('repository CLI connects only the verified GitHub repository',()=>{
 test('production environment sync includes the server-only Kakao unlink key',()=>{
  const source=readFileSync(new URL('../../scripts/vercel-env.mjs',import.meta.url),'utf8');
  assert.match(source,/const keys=\[[^\n]*'KAKAO_ADMIN_KEY'/);
+ assert.match(source,/const keys=\[[^\n]*'KAKAO_OAUTH_SCOPES'/);
  assert.match(source,/const keys=\[[^\n]*'ADMIN_GOOGLE_EMAILS'/);
  assert.doesNotMatch(source,/excluded:\[[^\n]*'KAKAO_ADMIN_KEY'/);
 });

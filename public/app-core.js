@@ -170,8 +170,14 @@
     });
   }
 
+  function prefersNativeCamera(device = {}) {
+    return /Android|iPhone|iPad|iPod/i.test(device.userAgent || '') ||
+      (/Mac/i.test(device.platform || '') && device.maxTouchPoints > 1) ||
+      device.userAgentData?.mobile === true;
+  }
+
   return Object.freeze({
-    QUESTION_ORDER, escapeHtml, sanitizeAnswers, visibleQuestions,
+    prefersNativeCamera, QUESTION_ORDER, escapeHtml, sanitizeAnswers, visibleQuestions,
     questionnaireComplete, clearFrom, comparableRecords, expiresFromMediaUrl,
     mediaRefreshDelay, routeFromPath, apiErrorMessage, authResultMessage,
     telemetryEvent, safeAcquisition, safeShareUrl, createCharacterPoller,

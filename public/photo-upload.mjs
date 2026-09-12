@@ -48,15 +48,22 @@ export async function preparePhoto(file,{decode=decodePhoto,canvasFactory=()=>do
     if(!isCurrent())throw stale();
     if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>40_000_000)throw new Error('사진 해상도가 너무 커요. 크기를 줄여 다시 올려주세요.');
     canvas=canvasFactory();const context=canvas.getContext('2d');if(!context)throw unsupported();
+    let outputType = 'image/webp';
+    const encode = quality => new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(unsupported()),outputType,quality));
     // Each candidate is encoded directly from the original decoded pixels.
-    // At most three candidates, with bounded quality and proportional no-crop size.
+    // Three size/quality candidates, plus one JPEG fallback if WebP encoding is unsupported.
     for(const [edge,quality] of [[1600,.86],[1600,.72],[1280,.72]]){
       const scale=Math.min(1,edge/Math.max(bitmap.width,bitmap.height));
       canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
       context.drawImage(bitmap,0,0,canvas.width,canvas.height);
-      const blob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(unsupported()),'image/webp',quality));
+      let blob=await encode(quality);
       if(!isCurrent())throw stale();
-      if(blob.type!=='image/webp')throw unsupported();
+      // Safari can decode WebP yet return PNG when asked to encode it.
+      if(outputType==='image/webp' && blob.type!=='image/webp') {
+        outputType='image/jpeg'; blob=await encode(quality);
+        if(!isCurrent())throw stale();
+      }
+      if(!['image/webp','image/jpeg','image/png'].includes(blob.type))throw unsupported();
       if(blob.size>0&&blob.size<=UPLOAD_LIMIT)return blob;
     }
     throw new Error('업로드할 사진 크기를 줄이지 못했어요. 조금 작은 JPEG 또는 PNG 사진으로 다시 시도해주세요.');

@@ -4,18 +4,18 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const core=require('../../public/app-core.js');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function harness(){
+function harness(device={}){
   const events={},timers=new Map(),requests=[];let timerId=0;
   const element=()=>({innerHTML:'',textContent:'',hidden:true,scrollTop:0,dataset:{},isConnected:true,value:'',addEventListener(){},querySelector(){return null;},querySelectorAll(){return [];},showModal(){this.open=true;},close(){this.open=false;}});
   const nodes=new Map(),node=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
   const document={getElementById:node,querySelector(){return null;},querySelectorAll(){return [];},addEventListener(name,fn){events[name]=fn;},referrer:''};
   const location={pathname:'/',search:'',href:'https://local.invalid/',assigned:null,assign(path){this.assigned=path;this.pathname=new URL(path,this.href).pathname;}};
-  const context={document,location,history:{pushState(_a,_b,path){location.pathname=path;},replaceState(_a,_b,path){location.pathname=path;}},matchMedia:()=>({matches:true}),URL,URLSearchParams,Intl,crypto:{},console,
+  const context={navigator:device,document,location,history:{pushState(_a,_b,path){location.pathname=path;},replaceState(_a,_b,path){location.pathname=path;}},matchMedia:()=>({matches:true}),URL,URLSearchParams,Intl,crypto:{},console,
     setTimeout(fn){const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);},setInterval(){return ++timerId;},clearInterval(){},
     fetch(path,options){return new Promise(resolve=>requests.push({path,options,resolve(payload,status=200){resolve({status,ok:status<400,json:async()=>payload});}}));}};
   context.window={HairAppCore:core,HairReportView:require('../../public/report-view.js'),addEventListener(name,fn){events[name]=fn;}};
   vm.createContext(context);
-  const source=fs.readFileSync(require.resolve('../../public/app.js'),'utf8').replace('  boot();','  window.controller = {state,boot,loadResult,loadRecords,renderLanding,refreshMediaEnvelope,prepareShare,saveNote,retryCharacter};');
+  const source=fs.readFileSync(require.resolve('../../public/app.js'),'utf8').replace('  boot();','  window.controller = {state,boot,loadResult,loadRecords,renderLanding,refreshMediaEnvelope,prepareShare,saveNote,retryCharacter,startCamera};');
   vm.runInContext(source,context);
   const controller=context.window.controller;controller.state.authenticated=true;controller.state.records=[{id:'A',note:''},{id:'B',note:''}];
   function reply(path,payload,status=200){const req=requests.find(r=>r.path===path&&!r.done);assert.ok(req,`pending ${path}`);req.done=true;req.resolve(payload,status);}
@@ -93,3 +93,9 @@ test('share revocation resumes current result media refresh without preparing a 
  h.click({action:'revoke-share'});h.click({action:'confirm-ok'});const request=h.requests.find(r=>r.path==='/api/analyses/A/share'&&r.options.method==='DELETE');assert.ok(request);request.done=true;request.resolve(null,204);await tick();
  assert.ok(h.state.mediaTimer);assert.equal(h.requests.filter(r=>r.path==='/api/analyses/A/share'&&r.options.method==='POST').length,1);assert.equal(h.state.shareSnapshot,null);
 });
+
+ test('mobile camera picker opens synchronously in the tap without requesting webcam permission',async()=>{
+  let clicks=0;const h=harness({userAgent:'iPhone',mediaDevices:{getUserMedia(){assert.fail('native camera must not use getUserMedia');}}});
+  h.state.route='capture';h.nodes.set('camera-input',{click(){clicks++;}});
+  const opening=h.startCamera();assert.equal(clicks,1);await opening;assert.equal(h.requests.length,0);
+ });

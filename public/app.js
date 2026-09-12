@@ -144,7 +144,7 @@
   function renderCapture(part = state.capturePart) {
     stopTimers(); releasePreview(); state.route = 'capture'; state.capturePart = part; setPath('/capture');
     const [step, title, desc] = captureTitle(part);
-    app.innerHTML = view('capture camera without-brand', `<div class="question-top"><button class="back" data-action="capture-back" aria-label="이전 화면">←</button><span>${part === 'hairline' ? '이마 촬영' : '정수리 촬영'}</span></div><div class="step">${step}</div><h2>${title}</h2><p class="desc">${desc}</p><div class="photoarea"><img class="photo" src="/assets/${part}.svg" alt="${part === 'hairline' ? '이마' : '정수리'} 촬영 구도 안내"><div class="corner"></div></div><div class="tips"><span>마른 머리</span><span>고른 조명</span><span>필터 · 흑채 없이</span></div><div class="screen-actions capture-actions"><button class="primary" data-action="pick-camera"><img src="/assets/toss-camera.svg" alt="">카메라로 촬영</button><button class="secondary" data-action="pick-gallery">사진첩에서 선택</button><div class="file-help"><span>JPEG · PNG · WebP · HEIC</span><span>한 장 최대 10MB</span></div></div><input hidden id="camera-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" capture="environment"><input hidden id="gallery-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif">`);
+    app.innerHTML = view('capture camera without-brand', `<div class="question-top"><button class="back" data-action="capture-back" aria-label="이전 화면">←</button><span>${part === 'hairline' ? '이마 촬영' : '정수리 촬영'}</span></div><div class="step">${step}</div><h2>${title}</h2><p class="desc">${desc}</p><div class="photoarea"><img class="photo" src="/assets/${part}.svg" alt="${part === 'hairline' ? '이마' : '정수리'} 촬영 구도 안내"><div class="corner"></div></div><div class="tips"><span>마른 머리</span><span>고른 조명</span><span>필터 · 흑채 없이</span></div><div class="screen-actions capture-actions"><button class="primary" data-action="pick-camera"><img src="/assets/toss-camera.svg" alt="">카메라로 촬영</button><button class="secondary" data-action="pick-gallery">사진첩에서 선택</button><div class="file-help"><span>JPEG · PNG · WebP · HEIC</span><span>한 장 최대 10MB</span></div></div><input hidden id="camera-input" type="file" accept="image/*" capture="${part === 'hairline' ? 'user' : 'environment'}"><input hidden id="gallery-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif">`);
   }
 
   function renderPreview() {
@@ -177,8 +177,8 @@
 
   async function startCamera() {
     if (activeCamera || state.route !== 'capture') return;
-    // Older browsers retain their native camera/file chooser.
-    if (!navigator.mediaDevices?.getUserMedia) {
+    // Keep mobile capture inside the OS camera, synchronously within the tap.
+    if (core.prefersNativeCamera(navigator) || !navigator.mediaDevices?.getUserMedia) {
       document.getElementById('camera-input')?.click(); return;
     }
     const token = captureView();
@@ -214,7 +214,7 @@
   async function uploadPhoto() {
     if (!state.previewFile || !state.analysisId || state.uploading) return;
     state.uploading = true; renderPreview();
-    const form = new FormData(); form.append('part', state.capturePart); form.append('file', state.previewFile, state.previewFile.name || `${state.capturePart}.webp`);
+    const form = new FormData(); form.append('part', state.capturePart); form.append('file', state.previewFile, state.previewFile.name || `${state.capturePart}.${state.previewFile.type === 'image/jpeg' ? 'jpg' : state.previewFile.type === 'image/png' ? 'png' : 'webp'}`);
     const token = captureView();
     try {
       await api(`/api/analyses/${state.analysisId}/photos`, { method:'POST', body:form });
@@ -712,7 +712,7 @@
   });
 
   document.addEventListener('change', event => {
-    if (event.target.matches('#camera-input,#gallery-input')) onFile(event.target.files?.[0]);
+    if (event.target.matches('#camera-input,#gallery-input')) { const file = event.target.files?.[0]; event.target.value = ''; onFile(file); }
     if (event.target.dataset.consent) {
       state.consents[event.target.dataset.consent] = event.target.checked;
       const submit = app.querySelector('[data-action="create-analysis"]'); if (submit) submit.disabled = !['adult','terms','roast'].every(key=>state.consents[key]);

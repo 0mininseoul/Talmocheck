@@ -61,3 +61,8 @@ test('shutter stops camera before handing captured image to upload flow', async 
     if (previous.navigator) Object.defineProperty(global, 'navigator', previous.navigator); else delete global.navigator;
   }
 });
+test('iPhone, iPad desktop mode and Android keep native capture while desktop uses webcam',()=>{
+ const {prefersNativeCamera}=require('../../public/app-core.js');
+ for(const device of [{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'},{userAgent:'Mozilla/5.0 (Linux; Android 15)'},{userAgent:'Mozilla/5.0 (Macintosh)',platform:'MacIntel',maxTouchPoints:5}])assert.equal(prefersNativeCamera(device),true);
+ for(const device of [{userAgent:'Mozilla/5.0 (Macintosh)',platform:'MacIntel',maxTouchPoints:0},{userAgent:'Mozilla/5.0 (Windows NT 10.0)',platform:'Win32',maxTouchPoints:10}])assert.equal(prefersNativeCamera(device),false);
+});

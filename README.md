@@ -59,4 +59,4 @@ npm run worker
 
 ## 출시 전 연결 항목
 
-Supabase 전용 프로젝트, AI 공급자 자격증명, Amplitude와 Vercel 프로젝트는 준비되어 있다. 회원가입 때 7개 프로필 항목을 모두 카카오에 요청한다. 닉네임·프로필 사진·카카오계정 이메일은 자동 확인하고, 이름·성별·출생연도·전화번호는 카카오의 유효한 값으로 미리 채우거나 사용자가 직접 완성·수정한다. 관리자는 Google 전용 로그인으로 `tnsb5373@gmail.com`만 허용한다. 카카오 필수 동의 심사, Google OAuth 공급자, talmocheck 도메인의 재배포, private GitHub `0mininseoul/Talmocheck` 연결과 실제 로그인·공유·사진 품질은 외부 설정 후 검증한다.
+Supabase 전용 프로젝트, AI 공급자 자격증명, Amplitude, private GitHub `0mininseoul/Talmocheck`와 Vercel production 배포가 연결되어 있다. 회원가입 때 7개 프로필 항목을 모두 카카오에 요청한다. 닉네임·프로필 사진·카카오계정 이메일은 자동 확인하고, 이름·성별·출생연도·전화번호는 카카오의 유효한 값으로 미리 채우거나 사용자가 직접 완성·수정한다. 기본 프로필 3개는 카카오 필수 동의로 설정했고 나머지 4개는 개인정보 동의항목 심사 중이다. 관리자는 Google 전용 로그인으로 `tnsb5373@gmail.com`만 허용하며 production 실계정 왕복을 확인했다. 남은 외부 검증은 카카오 심사 승인 후 실제 회원 가입·공유·연결 해제 왕복과 실제 사진 품질 표본이다.

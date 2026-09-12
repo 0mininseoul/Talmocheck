@@ -32,4 +32,4 @@ production에서는 `ADMIN_USER_IDS`를 비워 Google 조건만 사용한다. �
 
 ## 외부 설정과 검증
 
-관리자 서버·UI와 Google 전용 권한 규칙은 구현됐다. 실제 Google OAuth를 사용하려면 Supabase Google provider에 별도 Web client를 연결하고 canonical origin `https://talmocheck.vercel.app` 및 Supabase callback을 Google Auth Platform에 등록해야 한다. `tnsb5373@gmail.com`의 실제 왕복과 비허용 계정 거절을 확인하기 전에는 운영 로그인을 검증 완료로 표시하지 않는다.
+관리자 서버·UI와 Google 전용 권한 규칙을 구현했다. Vertex AI와 분리한 `talmocheck-admin-auth` Google Cloud 프로젝트에 Web client를 만들고 canonical origin `https://talmocheck.vercel.app`과 Supabase callback을 등록했다. Supabase Google provider도 활성화했다. 2026-09-13 `tnsb5373@gmail.com`으로 production OAuth 왕복, `/admin?auth=success`, 관리자 권한과 대시보드 데이터 로드를 확인했다. 다른 계정 거절은 자동화 테스트로 확인했으며 별도 외부 계정에 로그인해 production 거절 화면을 만들지는 않았다.

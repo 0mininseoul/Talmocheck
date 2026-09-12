@@ -1,6 +1,6 @@
 # 실제 서비스 연결 순서
 
-2026-09-12. 합의한 화면·PRD를 구현 중이다. 사용자 전용 계정으로 Supabase 새 프로젝트를 생성했고 연결 키를 로컬에 보관했다. 서비스 배포·공급자 인증 완료를 의미하지 않는다. 비밀값은 이 문서에 기록하지 않는다.
+2026-09-13. 합의한 화면·PRD를 구현하고 production 연결을 검증했다. 사용자 전용 Supabase 프로젝트, private GitHub 저장소, 지정 Vercel 프로젝트, 관리자 Google OAuth와 카카오 앱 설정을 연결했다. 카카오 개인정보 동의항목은 심사 중이며 실제 회원 가입 왕복은 승인 뒤 확인한다. 비밀값은 이 문서에 기록하지 않는다.
 
 ## 1. Supabase 새 프로젝트
 
@@ -12,7 +12,7 @@
 
 프로젝트 생성 후 필요한 값은 프로젝트 URL, publishable key, 서버 전용 secret key다. publishable key도 현재 구조에서는 서버 Auth 어댑터에 사용한다. 브라우저에 Supabase secret/service-role key를 전달하지 않는다. 데이터베이스 비밀번호나 키를 명령 출력에 남기지 않는다.
 
-`supabase/migrations/`의 검토된 SQL4개를 지정 프로젝트에 적용했다. 실제 DB/Storage/Auth 세션 통합에서 사진 업로드·다운로드·물리 삭제, 비로그인 숫자 차단, 다른 계정 접근 차단, guest 연결 RPC, 공유 철회와 관리자 권한을 확인했다. DB 권한·정책 검증은 통과했고 Auth advisor의 비밀번호 유출 방지 비활성 경고는 별도로 남아 있다. 실제 AI 요청은 아래에 기록한 각1회 검증을 완료했다. Kakao OAuth 왕복과 메시지 전송은 아직 검증하지 않았다.
+`supabase/migrations/`의 검토된 SQL 5개를 지정 프로젝트에 적용했다. 실제 DB/Storage/Auth 세션 통합에서 사진 업로드·다운로드·물리 삭제, 비로그인 숫자 차단, 다른 계정 접근 차단, guest 연결 RPC, 공유 철회와 관리자 권한을 확인했다. DB 권한·정책 검증은 통과했고 Auth advisor의 비밀번호 유출 방지 비활성 경고는 별도로 남아 있다. 실제 AI 요청은 아래에 기록한 각 1회 검증을 완료했다. Google 관리자 OAuth 왕복은 확인했고 Kakao 회원 OAuth와 메시지 전송은 아직 검증하지 않았다.
 
 ```sh
 node scripts/supabase-account.mjs db push --linked --dry-run --skip-vault
@@ -30,13 +30,15 @@ node scripts/supabase-account.mjs db advisors --linked --type security --level w
 
 카카오에 등록할 로그인 callback은 Supabase의 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. Supabase Site URL과 허용 redirect에는 `https://talmocheck.vercel.app`, `https://talmocheck.vercel.app/auth/callback`을 등록한다. 서로 다른 두 callback을 혼동하지 않는다. 회원 OAuth는 닉네임·프로필 사진·카카오계정 이메일·이름·성별·출생연도·카카오계정(전화번호)의 7개 항목을 모두 카카오에 요청한다. 승인 전에는 미승인 scope를 요청하지 않는다. [Supabase Kakao 설정](https://supabase.com/docs/guides/auth/social-login/auth-kakao)
 
+2026-09-13 readback에서 JavaScript SDK 도메인·대표 도메인·제품 링크·로그아웃 URI를 `https://talmocheck.vercel.app`으로, 로그인 Redirect URI를 위 Supabase callback으로 확인했다. 닉네임·프로필 사진·카카오계정 이메일은 카카오 필수 동의로 설정해 production OAuth scope에 먼저 반영했다. 이름·성별·출생연도·카카오계정(전화번호)은 가입 링크, 개인정보 처리방침, 회원가입 화면 PDF와 항목별 목적을 첨부해 추가 기능 심사를 신청했다. 화면에서는 `전화번호`로 표시한다. 비즈니스 정보와 개인정보 동의항목이 모두 심사 중이므로 승인 전까지 이 4개 scope는 production에서 요청하지 않는다. [2026-09-13 연결 기록](../superpowers/reports/2026-09-13-production-auth-deploy.md)
+
 공유 버튼은 클릭 시 카카오 공식 SDK의 친구·채팅방 선택 화면을 연다. 앱이 친구 목록을 직접 수집하거나 자동 전송하지 않는다. 공유 데이터는 먼저 준비해 클릭 시 팝업을 여는 동작이 브라우저에서 차단되지 않게 한다. SDK 호출 성공을 메시지 전송 완료로 기록하지 않는다. 실제 모바일 카카오톡·미설치 브라우저·취소·도메인 오류를 각각 확인한다. [Kakao JavaScript 공유](https://developers.kakao.com/docs/ko/kakaotalk-share/js-link)
 
 ## 2.1 회원가입과 관리자 로그인
 
 카카오 로그인 뒤 미완료 회원은 `/signup`으로 이동한다. 닉네임·프로필 사진·카카오계정 이메일은 카카오 응답에서 자동으로 확인하며 화면에 값이나 수정 입력란을 표시하지 않는다. 이름·성별·출생연도·전화번호는 수정 가능한 가입 항목이다. 카카오가 유효한 값을 제공하면 미리 채우고, 누락되거나 잘못된 값은 이용자가 직접 입력하거나 수정한다. 화면 라벨은 `전화번호`를 사용한다. 실제 OAuth 프로필 사진은 허용한 카카오 CDN에서만 서버가 가져오며 임의 프로필 사진 업로드 API는 두지 않는다. 7개 필수 프로필 항목과 이용약관·개인정보 수집·이용 동의가 모두 준비되어야 게스트 결과를 계정에 연결한다. 프로필 자료는 탈퇴 시까지, 기존 분석 사진·문진·결과는 30일 보관한다. 프로필 자료는 AI나 Amplitude에 보내지 않는다.
 
-관리자 Google OAuth에는 별도 Google Web client를 사용한다. 허용 origin은 `https://talmocheck.vercel.app`, Google에 등록할 Supabase callback은 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. 관리자 CTA는 `/auth/google?next=/admin`만 사용하며 Supabase가 확인한 Google 공급자와 `tnsb5373@gmail.com`의 검증된 이메일을 모두 검사한다.
+관리자 Google OAuth에는 전용 Google Cloud 프로젝트 `talmocheck-admin-auth`의 별도 Web client를 사용한다. Vertex AI 프로젝트와 분리했다. 허용 origin은 `https://talmocheck.vercel.app`, Google에 등록한 Supabase callback은 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. Supabase Google provider를 활성화했고 관리자 CTA는 `/auth/google?next=/admin`만 사용한다. 2026-09-13 `tnsb5373@gmail.com`으로 production 왕복, 허용된 관리자 화면과 데이터 로드를 확인했다.
 
 ## 3. Vertex AI와 OpenAI
 
@@ -52,7 +54,7 @@ OpenAI 키는 서버 `OPENAI_API_KEY`에 설정한다. 기본 인물 모델은 P
 
 ## 4. 웹과 worker 호스팅
 
-사용자는 Vercel과 기본 vercel.app 도메인을 선택했다. 운영에서는 Supabase의 저장된 작업을 private Vercel Queue 호출로 처리하며 로컬에서는 기존 웹·worker 프로세스를 유지한다. 현재 Vercel 실행부를 구현·검토 중이며 실제 배포 상태는 [설정 기록](./vercel-setup.md)을 따른다. `APP_URL`은 확인된 외부 HTTPS origin과 일치시킨다.
+사용자는 Vercel과 기본 vercel.app 도메인을 선택했다. 운영에서는 Supabase의 저장된 작업을 private Vercel Queue 호출로 처리하며 로컬에서는 기존 웹·worker 프로세스를 유지한다. 지정 계정의 기존 Vercel 프로젝트를 private GitHub `0mininseoul/Talmocheck`의 `main`에 연결했고, canonical `https://talmocheck.vercel.app` production 배포와 주요 경로를 확인했다. 상세 배포 상태는 [설정 기록](./vercel-setup.md)을 따른다.
 
 모든 선택 사진이 확정되면 문진 제출 전에 분석을 시작한다. 함수 호출은 유료 작업을 최대1개 처리하고, 중복 전달·타임아웃·만료된 작업 잠금에서도 유료 요청 원장을 확인한다. 이미지 생성 대기 때문에 이미 준비된 보고서 열람을 늦추지 않는다.
 
@@ -100,9 +102,9 @@ Supabase Kakao OAuth에는 REST API 키(client_id)와 카카오 로그인 Client
 
 실제 탈퇴 요청은 Supabase `getUser()`가 확인한 단일 Kakao identity의 숫자 provider ID를 `https://kapi.kakao.com/v1/user/unlink`에 전송한다. 연결 해제가 실패하거나 ID·Admin 키가 없으면 서비스 데이터 삭제를 시작하지 않고 고정된 503 오류를 반환한다. 앞선 요청에서 이미 연결 해제된 동일 ID에 대한 카카오 공식 `-101` 응답만 완료 상태로 취급해 후속 로컬 삭제를 재시도할 수 있다. 데모 모드는 카카오 API를 호출하지 않는다. Admin 키 설정 뒤에는 테스트 계정으로 연결 해제, 로컬 프로필·분석 삭제, Supabase Auth 삭제까지 한 번의 탈퇴 흐름으로 확인한다.
 
-[Supabase Kakao 공식 설정](https://supabase.com/docs/guides/auth/social-login/auth-kakao), [Kakao REST 로그인 공식 문서](https://developers.kakao.com/docs/ko/kakaologin/rest-api). 키·앱 도메인을 받은 후 실제 설정을 확인하며 아직 카카오 로그인이나 친구 전송을 검증한 상태는 아니다.
+[Supabase Kakao 공식 설정](https://supabase.com/docs/guides/auth/social-login/auth-kakao), [Kakao REST 로그인 공식 문서](https://developers.kakao.com/docs/ko/kakaologin/rest-api). 키·앱 도메인·기본 프로필 동의와 심사 접수는 확인했다. 추가 개인정보 권한 승인 전이므로 실제 카카오 회원가입, 친구 선택 화면과 연결 해제 왕복은 아직 검증한 상태가 아니다.
 
 
 ## Vercel 배포 결정
 
-사용자가 지정한 최신 canonical origin은 https://talmocheck.vercel.app이다. 기존 Vercel 프로젝트와 계정·팀·WIF 경계는 유지하고 `APP_URL`, Supabase Site URL·redirect, Kakao 관련 웹 도메인을 새 origin으로 맞춘 뒤 재배포한다. 기존 hair-loss-diagnostic origin에서 확인한 Linux 빌드·icn1 실행은 과거 증거로 남긴다. private GitHub 저장소 `0mininseoul/Talmocheck` 생성과 기존 Vercel 프로젝트 Git 연결은 실제 readback 후 완료로 기록한다. 운영자 어센텀, 문의 contact@ascentum.co.kr.
+사용자가 지정한 canonical origin은 https://talmocheck.vercel.app이다. 기존 Vercel 프로젝트와 계정·팀·WIF 경계를 유지한 채 `APP_URL`, Supabase Site URL·redirect, Kakao 웹 도메인을 맞췄다. private GitHub 저장소 `0mininseoul/Talmocheck`의 `main`을 기존 Vercel 프로젝트에 연결했고 Git 자동 production 배포와 `/`, `/signup`, `/privacy.html`, `/terms.html`, `/admin`, `/api/config`의 HTTP 200을 확인했다. 운영자 어센텀, 문의 contact@ascentum.co.kr.

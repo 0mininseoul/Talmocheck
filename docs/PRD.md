@@ -438,7 +438,7 @@ flowchart TD
 - 기본 타임아웃 180초. 모듈 자체는 자동 재시도하지 않으며 오류 원문·키를 로그에 노출하지 않는다. CLI는 기존 파일을 덮어쓰지 않는다.
 - **실제 OpenAI 생성1회와 Vertex 관찰1회를 검증했다.** OpenAI 결과의 WebP 정규화·private Storage 저장/조회·사용량 원장을 확인했다. 모의 테스트로 요청 분기·오류·시간 초과·중복 유료 호출 차단을 별도 확인한다.
 - **구현된 서비스 계층:** 로그인/소유권 검사, 버전별 작업 큐, 보고서 저장·중복 방지, 60초 유효한 소유자 전용 이미지 프록시, 30일 만료 차단과 worker의 실제 Storage 삭제. 공개 무인증 이미지 생성 엔드포인트는 제공하지 않는다.
-- **남은 연결 검증:** 카카오 필수 동의 항목 승인과 실제 회원 OAuth·가입 왕복, 관리자 Google OAuth 설정·실계정 로그인, 카카오 공유 선택 화면, 실제 사진 품질 표본. 올바른 Vercel 계정의 기존 배포·Google AI 토큰 교환·비유료 큐 실행은 확인했으며 새 canonical origin으로 다시 배포한 증거와는 구분한다. 실제 이미지 1종을 확인했으며 전체 분기의 생성 품질 검증과는 구분한다.
+- **남은 연결 검증:** 심사 중인 카카오 개인정보 4개 항목 승인과 실제 회원 OAuth·가입 왕복, 카카오 공유 선택 화면·Admin API 연결 해제, 실제 사진 품질 표본. 관리자 Google OAuth 설정과 지정 계정 production 왕복, canonical Vercel Git 배포는 확인했다. 실제 이미지 1종을 확인했으며 전체 분기의 생성 품질 검증과는 구분한다.
 
 서버는 보고서 저장 직후 별도 인물 생성 작업을 등록한다. 사진/문진 종합이 완료되지 않았으면 시작하지 않는다. 보고서는 생성 작업과 독립적으로 열리며 사진 준비/실패는 해당 섹션만 갱신한다. 서버는 보고서 소유권·요청 한도·작업 ID를 검증하고 중복 작업을 막는다. 완료 파일을 해당 보고서 ID에 한 번 연결하고 재방문 시 재사용한다. 삭제·만료된 보고서에는 늦게 끝난 생성물을 붙이지 않는다. 실패 후 재시도는 사용자 요청과 서버의 시도 횟수/비용 한도 안에서만 허용한다.
 
@@ -501,22 +501,22 @@ flowchart TD
 
 **2026-09-12 사용자가 최종 시안과 PRD 검토 완료를 확인했다.** [서비스 구현 계획](./superpowers/plans/2026-09-12-service-implementation.md)에 따라 실제 서비스와 관리자 서버·화면을 구현했다. 승인된 `docs/designs/`는 보존하고 제품 코드는 `public/`·`server/`에 둔다. 사진 확정 후 문진과 분석을 병행하고 저장된 관찰과 응답을 합쳐 보고서를 구성한다. 생성 인물은 별도 작업으로 저장한다.
 
-별도 Supabase 계정의 `YM` 조직에 `eupycijlcomdqtnahezl` 프로젝트를 만들고 검토된 SQL 4개를 적용했다. 초기 빈 프로젝트에서 실제 DB·Auth·Storage·권한·삭제 통합을 확인했다. 이후 최종 리뷰에서 공유 큐를 사용하는 fixture 테스트의 격리 문제를 발견해 별도 로컬 Supabase만 허용하도록 수정하고 독립 검토를 완료했다. 로컬 SQL 경계 검증은 통과했으며 새 로컬 Auth/Storage 전체 통합은 별도 미실행이다. 실제 사용자의 작업에 fixture를 주입하는 방식으로 재검증하지 않는다.
+별도 Supabase 계정의 `YM` 조직에 `eupycijlcomdqtnahezl` 프로젝트를 만들고 검토된 SQL 5개를 적용했다. 초기 빈 프로젝트에서 실제 DB·Auth·Storage·권한·삭제 통합을 확인했다. 이후 최종 리뷰에서 공유 큐를 사용하는 fixture 테스트의 격리 문제를 발견해 별도 로컬 Supabase만 허용하도록 수정하고 독립 검토를 완료했다. 로컬 SQL 경계 검증은 통과했으며 새 로컬 Auth/Storage 전체 통합은 별도 미실행이다. 실제 사용자의 작업에 fixture를 주입하는 방식으로 재검증하지 않는다.
 
-제품과 관리자 화면의 독립 리뷰 및 모바일 브라우저 검증을 거쳤다. 최종 수정 후 전체140개 테스트가 통과했고, 뒤이어 배포 계정 검증의 추가 수정에 대한 집중 테스트4개와 독립 재검토가 통과했다. 보관기한 연장, 판정 보류 기록 비교, 늦은 응답의 기록 혼선, 테스트 격리와 배포 계정 옵션 우회 문제를 수정했다. 전체141개를 재실행한 것으로 표시하지 않는다. [최종 검토](./superpowers/reports/final-rereview.md) · [진행 기록](./superpowers/reports/service-progress.md)
+제품과 관리자 화면의 독립 리뷰 및 모바일 브라우저 검증을 거쳤다. 2026-09-13 가입 경계와 Vercel 라우팅 수정 뒤 전체 228개 테스트와 production 빌드가 통과했다. 보관기한 연장, 판정 보류 기록 비교, 늦은 응답의 기록 혼선, 테스트 격리, 배포 계정 옵션 우회와 가입·약관 경로 문제를 수정했다. [최종 검토](./superpowers/reports/final-rereview.md) · [진행 기록](./superpowers/reports/service-progress.md)
 
-Vercel은 사용자 지정 **ym5373@gachon.ac.kr** 계정의 `0minseouls-projects` 팀에 있으며 프로젝트 ID `prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`를 유지한다. 기존 **https://hair-loss-diagnostic.vercel.app** 배포에서 production 소유 팀·Google AI 토큰 교환·비유료 큐 처리를 확인한 기록은 과거 증거로 보존한다. 사용자 지정 최신 canonical origin은 **https://talmocheck.vercel.app**이다. 앱 설정·Supabase/Kakao 반환 주소·새 배포 검증은 이 origin으로 맞춰야 한다. private GitHub 저장소 `0mininseoul/Talmocheck` 생성과 기존 Vercel 프로젝트 연결은 외부 적용 단계이며 완료 전에는 연결됐다고 쓰지 않는다. [Vercel 설정 현황](./operations/vercel-setup.md)
+Vercel은 사용자 지정 **ym5373@gachon.ac.kr** 계정의 `0minseouls-projects` 팀에 있으며 프로젝트 ID `prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`를 유지한다. canonical origin은 **https://talmocheck.vercel.app**이다. private GitHub [0mininseoul/Talmocheck](https://github.com/0mininseoul/Talmocheck)의 `main`을 기존 Vercel 프로젝트에 연결했고 Git 자동 production 배포, Supabase/Kakao 반환 주소와 주요 공개 경로를 이 origin으로 확인했다. [Vercel 설정 현황](./operations/vercel-setup.md)
 
 ### 실제 연결 검증 현황
 
 | 항목 | 확인한 범위 | 남은 확인 |
 |---|---|---|
-| Supabase | 전용 계정, SQL 4개, DB·Auth·Storage 권한·삭제, 새 팀 큐를 통한 빈 분석 정리 | 새 격리 로컬 Auth/Storage 전체 통합은 미실행 |
+| Supabase | 전용 계정, SQL 5개, DB·Auth·Storage 권한·삭제, Site URL·redirect, 새 팀 큐를 통한 빈 분석 정리 | 새 격리 로컬 Auth/Storage 전체 통합은 미실행 |
 | AI | 전용 Vertex 관찰 2회(로컬·이전 Vercel), OpenAI 생성 1회, 원장·비공개 파일 저장/삭제, 새 팀 production 빌드 토큰 교환 | 실제 사진 품질 표본; 새 팀 유료 추론은 반복하지 않음 |
-| 관리자 | 서버·화면 독립 리뷰와 권한·회원·결과·삭제 통합 검증, Google 전용 로그인 규칙 | Supabase Google provider 설정과 `tnsb5373@gmail.com` 실계정 왕복 |
+| 관리자 | 서버·화면 독립 리뷰와 권한·회원·결과·삭제 통합 검증, 전용 Google OAuth client, Supabase provider, `tnsb5373@gmail.com` production 왕복 | 별도 비허용 외부 계정의 production 거절 화면 |
 | Amplitude | 실제 집계 API, 전환·방문·유입 차트 3개, integration 이벤트 전달 | 실서비스 방문 후 production 지표 확인 |
-| 카카오 | 키와 Supabase 공급자 설정, 앱 1575263의 기존 도메인·callback 저장 및 로그인 ON 재확인 | 7개 필수 항목 동의 심사, talmocheck 도메인 전체 재확인, 실제 로그인·가입·공유·Admin API 연결 해제 왕복, 외부 연결 해제 웹훅 |
-| Vercel | 올바른 계정 이전, 기존 origin의 환경변수·WIF 변경·토큰 교환, READY 배포·공개 화면·비유료 큐·삭제 | talmocheck canonical origin 설정·재배포·실제 OAuth, GitHub `0mininseoul/Talmocheck` 연결, 상업 운영 전 플랜 확인 |
+| 카카오 | 키와 Supabase provider, canonical 도메인·callback·제품 링크·로그아웃 URI, 기본 프로필 3개 필수 동의, 추가 개인정보 4개 심사 접수 | 비즈니스·개인정보 심사 승인 후 4개 scope 활성화, 실제 로그인·가입·공유·Admin API 연결 해제 왕복, 외부 연결 해제 웹훅 |
+| Vercel | 올바른 계정, canonical origin, production 환경변수·WIF, GitHub `main` 연결, READY 자동 배포와 주요 경로 | 실제 카카오 OAuth·공유, 상업 운영 전 플랜 확인 |
 
 검증용 사진·가상 방문과 실제 이용자 트래픽을 구분한다. 원격 AI 검증의 사용량 기반 합계 예상 비용은 USD 0.019827이며 공급자의 청구 확정액이 아니다. 이전 계정 배포의 성공을 새 계정에서 검증한 것으로 표시하지 않는다. 유료 플랜 전환은 하지 않았고 개발·통합 배포를 상업 출시 완료로 표시하지 않는다.
 

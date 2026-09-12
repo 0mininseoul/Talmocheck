@@ -9,7 +9,7 @@
 - 프로젝트: `hair-loss-diagnostic`, `prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`.
 - 최신 canonical origin: **https://talmocheck.vercel.app**. 프로젝트 이름과 ID는 변경하지 않는다.
 - 공식 프로젝트 이전을 완료했다. 프로젝트 ID, 도메인, 31개 환경변수 설정이 유지됐으며 이전 팀에서는 프로젝트가 조회되지 않는다. [이전 확인 결과](../superpowers/reports/vercel-transfer-readback.json)
-- 새 팀의 기존 코드 배포 `dpl_4CSqHdzjZsGYCErSA61ciE7ffxtb`와 당시 `hair-loss-diagnostic.vercel.app` alias가 READY였던 증거는 그대로 보존한다. 이는 새 talmocheck origin의 소스·환경변수·OAuth 재배포를 검증한 증거가 아니다. [기존 최종 상태](../superpowers/reports/vercel-final-readback.json)
+- 새 팀의 과거 배포 기록은 보존한다. GitHub `main`의 commit `23ac3d8`가 자동 production 배포됐고 canonical `talmocheck.vercel.app`에서 승인된 기본 카카오 scope 3개와 `DEMO_MODE=false`를 readback했다. [2026-09-13 연결 기록](../superpowers/reports/2026-09-13-production-auth-deploy.md)
 
 이 레포의 Vercel 인증은 무시된 `.vercel/account` 디렉터리에 따로 저장한다. 컴퓨터의 전역 Vercel 로그인은 다른 계정이며 변경하거나 사용하지 않는다. 모든 CLI 작업에 `--global-config .vercel/account --scope 0minseouls-projects`를 적용하고 실제 사용자·팀·프로젝트를 확인한다. 레포 전용 검증 래퍼와 환경변수 도구의 독립 검토를 완료했다. 호출자가 계정 옵션을 덮어쓰거나 `--`로 고정 옵션을 무효화하면 실행 전에 거절한다. `.vercel`과 `.env.local`은 소스 배포에 포함하지 않는다.
 
@@ -23,7 +23,7 @@ Vercel에는 Supabase 관리 PAT, DB 비밀번호, 개인 ADC, Kakao REST API �
 
 ## GitHub 연결
 
-private 저장소 목표는 `0mininseoul/Talmocheck`이며, 기존 Vercel 프로젝트 `prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`를 이 저장소에 연결한다. 저장소 생성·초기 push·Vercel Git 연결은 외부 적용 단계다. 실제 readback 전에는 연결 완료로 표시하지 않는다. 다른 Vercel 계정이나 새 프로젝트를 만들지 않는다.
+private 저장소 [0mininseoul/Talmocheck](https://github.com/0mininseoul/Talmocheck)를 만들고 기본 브랜치를 `main`으로 지정했다. 기존 Vercel 프로젝트 `prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`의 Git source readback은 GitHub 조직 `0mininseoul`, 저장소 `Talmocheck`, production branch `main`이다. 다른 Vercel 계정이나 새 프로젝트를 만들지 않았다. 레포 전용 래퍼는 이 정확한 원격만 허용한다.
 
 ## Google AI 인증
 
@@ -32,6 +32,8 @@ private 저장소 목표는 `0mininseoul/Talmocheck`이며, 기존 Vercel 프로
 `hair-loss-vercel/vercel-production` 공급자를 새 Vercel 팀으로 변경했다. issuer는 `https://oidc.vercel.com/0minseouls-projects`, subject는 `owner:0minseouls-projects:project:hair-loss-diagnostic:environment:production`이다. 조건은 위 팀 ID, 프로젝트 ID와 production 환경을 모두 대조한다. 이전 팀의 서비스 계정 접근 권한은 제거했으며 다른 IAM 권한은 보존했다. JSON 키를 만들지 않았다. [변경 확인 결과](../superpowers/reports/vercel-wif-transfer.json)
 
 새 팀의 production 빌드에서 Google 토큰 교환 성공(`WIF_OK`)을 확인했다. 검증용 빌드 명령은 실제 토큰만 교환하며 추론을 호출하지 않는다. 로컬 `vercel.json`은 검증 후 기본 오프라인 빌드 명령으로 복구했다. [빌드 검증](../superpowers/reports/vercel-wif-build-verification.json). 새 팀 함수에서 유료 추론을 반복하지 않았으며 이전 계정의 추론 증거와 구분한다. [Vercel Google federation](https://vercel.com/docs/oidc/gcp)
+
+관리자 로그인은 Vertex 프로젝트와 분리한 Google Cloud 프로젝트 `talmocheck-admin-auth`의 Web OAuth client를 사용한다. Google Auth Platform은 External/Testing, test user `tnsb5373@gmail.com`, scope `openid`, `email`, `profile`, canonical origin과 Supabase callback으로 구성했다. Supabase Google provider를 활성화했고 production에서 지정 계정으로 `/admin?auth=success` 진입과 대시보드 데이터 로드를 확인했다.
 
 ## 실행 구조
 
@@ -43,9 +45,11 @@ Node 24 함수 3개를 Seoul `icn1`에서 실행한다. Supabase 작업·이벤�
 
 ## 카카오 연결
 
-canonical origin 변경에 따라 Supabase Site URL과 앱 callback을 `https://talmocheck.vercel.app`, `https://talmocheck.vercel.app/auth/callback`으로 맞춰야 한다. Kakao 개발자 앱 `탈모 판독기`(1575263)의 로그인 Redirect URI는 별도로 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. 사용자가 JavaScript SDK 도메인과 앱 대표 도메인에는 talmocheck 주소를 반영했다. REST 로그인·공유 도메인·서비스 링크 등 나머지 항목은 재조회하고 새 운영 화면으로 7개 필수 개인정보 동의 항목 심사를 제출해야 한다. 이전 [설정 확인](../superpowers/reports/kakao-setup.json)은 old origin 시점의 역사 기록이다.
+Supabase Site URL과 허용 callback은 `https://talmocheck.vercel.app`, `https://talmocheck.vercel.app/auth/callback`이다. Kakao 개발자 앱 `탈모 판독기`(1575263)의 로그인 Redirect URI는 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. JavaScript SDK 도메인, 앱 대표 도메인, 제품 링크와 로그아웃 URI는 canonical origin으로 readback했다.
 
-실제 카카오 회원 OAuth·가입 왕복, 관리자 Google OAuth, 카카오 공유 선택 화면 검증은 별도다. 친구에게 메시지를 보내는 행위는 특정 수신자에 대한 사용자 지시 없이 수행하지 않는다.
+닉네임·프로필 사진·카카오계정 이메일은 필수 동의로 설정했고 production OAuth scope에 반영한다. 이 값은 가입 화면의 입력란에 표시하지 않고 서버가 카카오 응답에서 자동 확인한다. 이름·성별·출생연도·카카오계정(전화번호)은 가입 화면·처리방침 증빙과 수집 목적을 제출해 개인정보 동의항목 심사 중이다. 카카오 화면의 비즈니스 정보 심사도 진행 중이며, 승인 후 개인정보 심사가 진행된다. 심사 화면은 영업일 기준 약 3~5일을 안내했다. 승인 전에는 이 4개 scope를 production에서 요청하지 않는다.
+
+실제 카카오 회원 OAuth·가입 왕복, 카카오 공유 선택 화면과 Admin API 연결 해제는 승인 뒤 검증한다. 친구에게 메시지를 보내는 행위는 특정 수신자에 대한 사용자 지시 없이 수행하지 않는다.
 
 ## 비용과 출시 범위
 

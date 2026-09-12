@@ -64,7 +64,7 @@
     return {
       valid,
       errors,
-      payload:valid ? {nickname:supplied.nickname,email:supplied.email,name,gender,birthyear,phoneNumber,profileImageSource:'kakao',termsAccepted:true,privacyAccepted:true} : null,
+      payload:valid ? {name,gender,birthyear,phoneNumber,termsAccepted:true,privacyAccepted:true} : null,
     };
   }
 

@@ -134,7 +134,7 @@ test('validation combines in-memory Kakao identity with four normalized editable
   const automatic={nickname:'  민수  ',email:'  MEMBER@Example.COM ',photoReady:true};
   const result = signup.validate(values, {automatic,currentYear:2026});
   assert.equal(result.valid, true);
-  assert.deepEqual(result.payload, {nickname:'민수',email:'member@example.com',name:'박민수',gender:'male',birthyear:'1995',phoneNumber:'+821012345678',profileImageSource:'kakao',termsAccepted:true,privacyAccepted:true});
+  assert.deepEqual(result.payload, {name:'박민수',gender:'male',birthyear:'1995',phoneNumber:'+821012345678',termsAccepted:true,privacyAccepted:true});
 });
 
 test('validation disables completion when editable or automatic Kakao data is missing', () => {
@@ -176,6 +176,7 @@ test('controller guards duplicate submit and trusts only a local server next', a
   const controller=signup.createController({request,view,navigate:path=>destinations.push(path)});await controller.load('https://evil.invalid/steal');
   const first=controller.submit(values),second=controller.submit(values);await new Promise(resolve=>setImmediate(resolve));
   assert.equal(calls.filter(([,o])=>o.method==='POST').length,1);assert.equal(calls.some(([url])=>url==='/api/profile/photo'),false);
+  assert.deepEqual(JSON.parse(calls.find(([,o])=>o.method==='POST')[1].body),{name:'박민수',gender:'male',birthyear:'1995',phoneNumber:'+821012345678',termsAccepted:true,privacyAccepted:true});
   finishPost({complete:true,next:'https://evil.invalid/stolen'});await Promise.all([first,second]);assert.deepEqual(destinations,['/']);assert.equal(view.cleared,1);
   assert.deepEqual(controller.snapshot().automatic,{nickname:null,email:null,photoReady:false});
 });

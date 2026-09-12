@@ -1,0 +1,88 @@
+--- before/public/admin.js
++++ after/public/admin.js
+@@ -106,7 +106,16 @@
+   async function openMember(id,page=1){if(!adminState.canOperate())return;state.detail=null;state.member=null;const selectionToken=selection.select('member',id),token=detailGate.begin();detailShell('회원 상세','AUTH MEMBER','<div class="loading"><div class="pulse"></div>회원을 불러오고 있어요.</div>');try{const d=await api(`/api/admin/users/${id}?page=${page}&limit=20`,{signal:token.signal});if(!detailGate.current(token)||!selection.isCurrent('member',id,selectionToken))return;state.member=d.user;state.pages.memberAnalyses=page;const rows=(d.analyses.items||[]).map(a=>`<tr><td><button class="row-link" data-open="analysis" data-id="${e(a.id)}" aria-label="${e(core.date(a.createdAt,{withTime:false}))} 분석 ${e(a.id)} 저장 결과 보기">${e(core.date(a.createdAt,{withTime:false}))}</button></td><td>${badge(a.status)}</td><td class="mono">${e(a.id)}</td></tr>`);detailShell(d.user.email||'이메일 미제공','AUTH MEMBER',`<div class="detail-grid"><div class="detail-card"><span>UUID</span><strong class="mono">${e(d.user.id)}</strong></div><div class="detail-card"><span>로그인 제공자</span><strong>${e(d.user.provider||'알 수 없음')}</strong></div><div class="detail-card"><span>가입</span><strong>${e(core.date(d.user.createdAt))}</strong></div><div class="detail-card"><span>최근 로그인</span><strong>${e(core.date(d.user.lastSignIn))}</strong></div></div><section class="panel"><header class="panel-head"><div><h2>날짜별 분석</h2><p>${e(core.pageState(d.analyses).scope)}</p></div></header>${table(['날짜','상태','분석 ID'],rows,'분석 기록이 없는 가입 회원입니다.')}${pagination('memberAnalyses',d.analyses)}</section><p class="subtle mono">AUDIT ${e(d.auditId)}</p>`);}catch(error){if(error.name!=='AbortError'&&detailGate.current(token)&&selection.isCurrent('member',id,selectionToken))detailShell('회원 조회 실패','AUTH MEMBER',`<div class="error"><b>${e(core.errorMessage(error))}</b></div>`);}}
+   function setMutationStatus(message,pending){const drawer=document.querySelector('.drawer');if(!drawer)return;drawer.setAttribute('aria-busy',String(pending));drawer.querySelectorAll('[data-mutation]').forEach(button=>button.disabled=pending);let status=drawer.querySelector('[data-mutation-status]');if(!status){status=document.createElement('p');status.dataset.mutationStatus='';status.className='mutation-status';status.setAttribute('role','status');drawer.querySelector('.drawer-actions')?.after(status);}status.textContent=message;status.classList.toggle('fail',!pending);}
+   function askMutation(kind){if(!adminState.canOperate()||adminState.snapshot().mutation)return;const data=core.confirmation(kind,state.detail);if(!data)return;state.action=data;document.getElementById('confirm-title').textContent=data.title;document.getElementById('confirm-message').textContent=data.message;document.getElementById('confirm-button').textContent=data.confirm;dialog.showModal();}
+-  async function runMutation(){const action=state.action;state.action=null;if(!action||!adminState.beginMutation(action))return;selection.cancelScheduled();setMutationStatus(action.kind==='delete'?'접근 차단과 삭제를 요청하고 있어요.':'공유 접근을 중단하고 있어요.',true);try{const request=core.mutationRequest(action,true),result=await api(request.path,{method:request.method});adminState.finishMutation();if(action.kind==='delete'){if(state.detail?.id===action.id)closeDetail();showToast(result.accessBlocked?'접근을 차단했어요. 실제 파일 정리는 대기 중입니다.':'삭제 요청을 처리했어요.');if(state.view==='operations')await navigate();}else{showToast('공유 접근을 중단했어요. 저장 결과는 유지됩니다.');if(state.detail?.id===action.id)await openAnalysis(action.id,{refresh:true});}}catch(error){adminState.finishMutation();const message=core.errorMessage(error);setMutationStatus(`처리 실패 · ${message}`,false);showToast(message);}}
++  async function runMutation(){
++    const action=state.action;state.action=null;if(!action)return;
++    await core.performMutation({
++      action,adminState,detailGate,selection,
++      request:request=>api(request.path,{method:request.method}),
++      onPending:()=>setMutationStatus(action.kind==='delete'?'접근 차단과 삭제를 요청하고 있어요.':'공유 접근을 중단하고 있어요.',true),
++      onSuccess:async result=>{if(action.kind==='delete'){if(state.detail?.id===action.id)closeDetail();showToast(result.accessBlocked?'접근을 차단했어요. 실제 파일 정리는 대기 중입니다.':'삭제 요청을 처리했어요.');if(state.view==='operations')await navigate();}else{showToast('공유 접근을 중단했어요. 저장 결과는 유지됩니다.');if(state.detail?.id===action.id)await openAnalysis(action.id,{refresh:true});}},
++      onFailure:error=>{const message=core.errorMessage(error);setMutationStatus(`처리 실패 · ${message}`,false);showToast(message);},
++    });
++  }
+ 
+   document.addEventListener('click',event=>{
+     const retrySession=event.target.closest('[data-action="retry-session"]');if(retrySession){verifySession();return;}
+--- before/public/admin-core.js
++++ after/public/admin-core.js
+@@ -120,6 +120,22 @@
+     if (!confirmed || !action?.id || !['delete','share'].includes(action.kind)) return null;
+     return {method:'DELETE',path:`/api/admin/analyses/${action.id}${action.kind==='share'?'/share':''}`};
+   }
++  async function performMutation({action,adminState,detailGate,selection,request,onPending,onSuccess,onFailure}) {
++    if (!adminState.beginMutation(action)) return {started:false};
++    detailGate.cancel();
++    selection.cancelScheduled();
++    onPending?.();
++    try {
++      const result=await request(mutationRequest(action,true));
++      adminState.finishMutation();
++      await onSuccess?.(result);
++      return {started:true,ok:true,result};
++    } catch (error) {
++      adminState.finishMutation();
++      await onFailure?.(error);
++      return {started:true,ok:false,error};
++    }
++  }
+ 
+-  return Object.freeze({ALLOWED_DAYS,ANSWER_LABELS,VALUE_LABELS,escapeHtml,date,number,bytes,usd,percent,label,valueLabel,errorMessage,accessState,normalizeDays,costState,query,pageState,mediaRefreshDelay,safeAmplitudeLink,createRequestGate,createSelectionController,createAdminStateController,chartPoints,confirmation,mutationRequest});
++  return Object.freeze({ALLOWED_DAYS,ANSWER_LABELS,VALUE_LABELS,escapeHtml,date,number,bytes,usd,percent,label,valueLabel,errorMessage,accessState,normalizeDays,costState,query,pageState,mediaRefreshDelay,safeAmplitudeLink,createRequestGate,createSelectionController,createAdminStateController,chartPoints,confirmation,mutationRequest,performMutation});
+ });
+--- before/tests/admin-ui/admin-core.test.cjs
++++ after/tests/admin-ui/admin-core.test.cjs
+@@ -62,6 +62,31 @@
+   assert.deepEqual(controller.finishMutation(),action);
+ });
+ 
++test('deferred detail GET cannot erase pending UI while deferred DELETE is active', async () => {
++  const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
++  const detailResponse=deferred(),deleteResponse=deferred();
++  const detailGate=core.createRequestGate(),selection=core.createSelectionController();
++  const adminState=core.createAdminStateController();adminState.setSession({authenticated:true,admin:true});
++  const selectionToken=selection.select('analysis','analysis-a'),detailToken=detailGate.begin();
++  let drawerState='refreshing';
++  const detailRender=detailResponse.promise.then(()=>{if(detailGate.current(detailToken)&&selection.isCurrent('analysis','analysis-a',selectionToken))drawerState='enabled-actions';});
++  const mutation=core.performMutation({
++    action:{kind:'share',id:'analysis-a'},adminState,detailGate,selection,
++    request:()=>deleteResponse.promise,
++    onPending:()=>{drawerState='pending-disabled';},
++    onSuccess:()=>{drawerState='success';},
++    onFailure:()=>{drawerState='failure-enabled';},
++  });
++  assert.equal(detailToken.signal.aborted,true,'mutation invalidates the already-running detail request');
++  assert.equal(drawerState,'pending-disabled');
++  assert.equal(adminState.snapshot().mutation.id,'analysis-a');
++  detailResponse.resolve({analysis:{id:'analysis-a'}});await detailRender;
++  assert.equal(drawerState,'pending-disabled','stale GET cannot replace pending mutation controls');
++  deleteResponse.resolve({status:'revoked'});await mutation;
++  assert.equal(drawerState,'success');
++  assert.equal(adminState.snapshot().mutation,null);
++});
++
+ test('destructive action requires explicit confirmation and exact target', () => {
+   const target={id:'9d1bc20f-1805-46cb-b8ea-5a0bc94e7d45',createdAt:'2026-09-12T00:00:00Z'};
+   const deletion=core.confirmation('delete',target),share=core.confirmation('share',target);
+@@ -109,6 +134,7 @@
+   assert.match(source,/data-action=\\?"retry-session\\?"/,'session failures retry verification, not a data loader');
+   assert.match(source,/selection\.schedule\('analysis',a\.id,selectionToken/);
+   assert.match(source,/selection\.isCurrent\('analysis',id,selectionToken\)/);
++  assert.match(source,/core\.performMutation\(\{/,'page uses the tested mutation/detail invalidation sequence');
+   assert.match(source,/<button class=\\?"row-link/,'table navigation uses native buttons');
+   assert.doesNotMatch(source,/<tr data-open=/,'table rows are not pointer-only controls');
+   assert.match(source,/setMutationStatus\([^;]+true\)/);

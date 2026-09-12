@@ -1,0 +1,10 @@
+토스페이스 저작권 안내
+
+이 시안에는 토스팀에서 제공한 토스페이스 원본 SVG가 사용되었습니다.
+저작권자: 토스팀. 저작권을 양도하거나 포기한 것이 아닙니다.
+공식 저작권 안내: https://toss.im/tossface/copyright
+공식 원본: https://github.com/toss/tossface
+라이선스 전문은 함께 제공하는 TOSSFACE-LICENSE.txt를 참조하십시오.
+원본 파일·고정 커밋·해시는 toss-assets.json에 기록되어 있습니다.
+
+화면의 출처 표시를 삭제했으며, 이 저작권 안내와 원문 라이선스 파일을 에셋에 동봉합니다.

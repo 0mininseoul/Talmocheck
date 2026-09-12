@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f4f1e8">
+  <meta name="robots" content="noindex,nofollow">
+  <title>운영실 · 탈모 판독기</title>
+  <link rel="icon" type="image/png" href="/assets/brand/bald-mark.png">
+  <link rel="stylesheet" href="/admin.css">
+  <script defer src="/admin-core.js"></script>
+  <script defer src="/admin.js"></script>
+</head>
+<body>
+  <div class="admin-shell">
+    <header class="masthead">
+      <a class="identity" href="/" aria-label="탈모 판독기 서비스로 이동"><img src="/assets/brand/bald-mark.png" alt=""><span><b>탈모 판독기</b><small>운영실 / OPS LEDGER</small></span></a>
+      <div class="mast-meta"><span id="connection-state">권한 확인 중</span><time id="clock"></time></div>
+    </header>
+    <nav class="rail" aria-label="관리 메뉴">
+      <button data-view="overview" class="active"><span>01</span>개요</button>
+      <button data-view="ai"><span>02</span>AI 사용량</button>
+      <button data-view="acquisition"><span>03</span>유입·전환</button>
+      <button data-view="operations"><span>04</span>분석·작업</button>
+      <button data-view="members"><span>05</span>가입 회원</button>
+      <button data-view="storage"><span>06</span>Storage</button>
+    </nav>
+    <main class="workspace" id="admin-app" aria-live="polite" aria-busy="true">
+      <section class="gate-card"><div class="pulse"></div><p>관리자 권한을 확인하고 있어요.</p></section>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <form method="dialog" class="dialog-card">
+      <span class="eyebrow">되돌릴 수 없는 운영 작업</span><h2 id="confirm-title"></h2><p id="confirm-message"></p>
+      <div class="dialog-actions"><button value="cancel" class="quiet">취소</button><button value="confirm" id="confirm-button" class="danger">확인</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

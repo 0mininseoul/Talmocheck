@@ -1,0 +1,14 @@
+{
+  "startedAt": "2026-09-12T11:37:41.751Z",
+  "finishedAt": "2026-09-12T11:38:23.153Z",
+  "success": true,
+  "targetTeam": "team_USVQhzAzs57gIGsmuHIRKv3f",
+  "targetProject": "prj_p18qAtA4P5N0iGsJkGE28ldt3VW7",
+  "method": "Temporarily use the reviewed root config so cloud vercel.json takes precedence; restored original source afterward",
+  "urls": [
+    "https://hair-loss-diagnostic-6msyuux3x-0minseouls-projects.vercel.app",
+    "https://hair-loss-diagnostic.vercel.app"
+  ],
+  "paidInferenceRequested": false,
+  "sourceConfigRestored": true
+}

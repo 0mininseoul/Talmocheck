@@ -1,0 +1,20 @@
+{
+  "commit": "37720aa5cf2ec9a853a9787f29e39002c58cc2e7",
+  "assets": [
+    {
+      "file": "toss-record.svg",
+      "source": "https://raw.githubusercontent.com/toss/tossface/37720aa5cf2ec9a853a9787f29e39002c58cc2e7/dist/svg/u1F4CB.svg",
+      "sha256": "0a306a3f9f24972b8c13c476e5699fe0d9b8d899cc01f59b8b4f1d1c322804b6"
+    },
+    {
+      "file": "toss-camera.svg",
+      "source": "https://raw.githubusercontent.com/toss/tossface/37720aa5cf2ec9a853a9787f29e39002c58cc2e7/dist/svg/u1F4F7.svg",
+      "sha256": "7ab09fc5fd027e26dbae898d157cf56de035697c67deb2d05076077090bb89b3"
+    },
+    {
+      "file": "toss-search.svg",
+      "source": "https://raw.githubusercontent.com/toss/tossface/37720aa5cf2ec9a853a9787f29e39002c58cc2e7/dist/svg/u1F50D.svg",
+      "sha256": "365b5c15d1f7caa047bb60adbb765837ed32cc00846508866da9b0302535c79b"
+    }
+  ]
+}

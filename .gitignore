@@ -1,0 +1,10 @@
+node_modules/
+.env
+.env.*
+!.env.example
+supabase/.temp/
+coverage/
+.DS_Store
+.vercel
+
+tests/integration/.local-runtime/

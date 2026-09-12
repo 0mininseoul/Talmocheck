@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ko" data-palette="teal">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="사진과 문진으로 내 머리 상태를 재미있게 확인하는 탈모 판독기">
+  <title>탈모 판독기 · AI로 보는 내 머리</title>
+  <link rel="icon" type="image/png" href="/assets/brand/bald-mark.png">
+  <link rel="stylesheet" href="/prototype.css">
+  <link rel="stylesheet" href="/landing-character.css">
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="https://t1.kakaocdn.net/kakao_js_sdk/2.8.3/kakao.min.js" integrity="sha384-oroumrnFVE0xtgqyDZJARgERibXg2C28380uaUZz2kHDS5CR7tu20eGiOU6GkTpy" crossorigin="anonymous"></script>
+  <script defer src="/result-motion.js"></script>
+  <script defer src="/character-policy.js"></script>
+  <script defer src="/app-core.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body class="product-body">
+  <main class="device product-device" id="app" aria-live="polite"></main>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="login-dialog" aria-labelledby="login-title">
+    <div class="dialogbox login-popup">
+      <button class="dialog-close" data-action="close-login" aria-label="팝업 닫기">×</button>
+      <span class="modal-kicker">내 머리 상태, 자세히</span>
+      <h3 id="login-title">나는 몇 살에 민둥산이 될까?</h3>
+      <p class="modal-desc">로그인하고 전체 결과를 확인해보세요.</p>
+      <a class="primary kakao icon-button" id="login-link" href="/auth/kakao?next=/">
+        <img class="button-icon kakao-symbol" src="/assets/kakao-symbol.svg" alt="" aria-hidden="true">카카오로 3초 만에 확인하기
+      </a>
+      <button class="secondary icon-button" data-action="share">
+        <img class="button-icon" src="/assets/share.svg" alt="" aria-hidden="true">친구에게 공유하기
+      </button>
+      <p class="fine center" id="login-message" hidden></p>
+    </div>
+  </dialog>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="dialogbox">
+      <h3 id="confirm-title">확인해주세요</h3>
+      <p class="modal-desc" id="confirm-message"></p>
+      <div class="dialog-actions">
+        <button class="secondary" data-action="confirm-cancel">취소</button>
+        <button class="primary danger-confirm" data-action="confirm-ok">확인</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="share-fallback-dialog" aria-labelledby="share-fallback-title">
+    <div class="dialogbox">
+      <button class="dialog-close" data-action="close-share-fallback" aria-label="팝업 닫기">×</button>
+      <h3 id="share-fallback-title">공유 링크가 준비됐어요</h3>
+      <p class="modal-desc" id="share-fallback-message">카카오톡 공유를 사용할 수 없어 링크로 복사할 수 있어요.</p>
+      <button class="primary" data-action="copy-share-link">링크 복사하기</button>
+    </div>
+  </dialog>
+
+  <input id="camera-input" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" capture="environment">
+  <input id="gallery-input" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif">
+</body>
+</html>

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ko" data-palette="teal">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>탈모 판독기 · 화면 검토 시안</title><link rel="stylesheet" href="prototype.css"><link rel="stylesheet" href="landing-character.css"><link rel="icon" type="image/png" href="assets/brand/bald-mark.png"></head>
+<body>
+<header class="reviewbar"><span><b>DESIGN PREVIEW</b> · 검토용 시안</span><span class="desktopmeta">틸 × Liquid Glass · 가상 예시</span><select class="mobile-palette" aria-label="시안 컬러 선택" id="mobile-palette"><option value="blue">블루</option><option value="teal" selected>틸</option><option value="mono">모노</option></select><select class="mobile-nav" aria-label="검토할 화면" id="mobile-nav"></select></header>
+<div class="layout">
+<aside class="rail"><div class="kicker">탈모 판독기 / 웹</div><h1>일단 웃고.<br>그다음 확인.</h1><nav class="nav" aria-label="시안 화면 이동" id="nav"></nav><div class="switcher"><label id="palette-label">컬러 토큰 · 틸 선택됨</label><div class="palette-options"><button data-palette="blue"><i style="background:#3182f6"></i>블루</button><button data-palette="teal" class="selected"><i style="background:#18a5a5"></i>틸</button><button data-palette="mono"><i style="background:#191f28"></i>모노</button></div><p class="fine" id="palette-values">포인트 #18A5A5 · 버튼 #0C8585</p></div><div class="switcher"><label for="demo-age">결과 말투 검토</label><select id="demo-age"><option value="24">24세 · 거친 총평</option><option value="35">35세 · 욕설 없는 총평</option></select><div class="motion-review"><button type="button" class="textbutton" data-action="replay-motion">모션 다시 보기 ↻</button><label><input id="reduce-preview" type="checkbox"> 동작 줄이기</label></div></div><div class="switcher preview-only"><label>캐릭터 시안 검토</label><div class="character-review"><select id="character-variant" aria-label="캐릭터 시안 분기"><option value="auto">결과값에 맞춤</option><option value="a">A · 강한 반응</option><option value="b">B · 보통 반응</option><option value="c">C · 좋은 반응</option></select><select id="character-state" aria-label="캐릭터 시안 상태"><option value="ready">사진 완료</option><option value="pending">생성 중</option><option value="error">불러오기 실패</option></select></div><p class="fine">분기·상태 검토만 가능하며 생성 API는 호출하지 않습니다.</p></div></aside>
+<main class="device" id="device" aria-live="polite"></main>
+<aside class="reviewnotes"><div class="kicker">화면의 의도</div><h3 id="note-title"></h3><p id="note-body"></p><h3>한 화면씩</h3><p>전체 화면을 모바일 높이에 맞췄습니다. 전체 결과·이어지는 문진·약관은 스크롤로 읽습니다. 기록도 날짜별 리스트로 쌓이고 각 항목에서 당시 보고서를 엽니다.</p><h3>검토 범위</h3><p>카메라·분석·로그인·공유·저장은 연결하지 않았습니다. 머리 사진은 직접 만든 도식, 인물은 AI 생성 예시이고 수치는 가상 예시입니다.</p><h3>별도 페이지</h3><p><a href="analysis-progress.html">분석 진행 시안 ↗</a></p><p><a href="privacy.html" target="_blank" rel="noopener">개인정보 처리방침 ↗</a></p><p><a href="terms.html" target="_blank" rel="noopener">이용약관 ↗</a></p></aside>
+</div>
+<dialog id="login-dialog" aria-labelledby="login-title"><div class="dialogbox login-popup"><button class="dialog-close" data-action="close-login" aria-label="팝업 닫기">×</button><span class="modal-kicker">내 머리 상태, 자세히</span><h3 id="login-title">나는 몇 살에 민둥산이 될까?</h3><p class="modal-desc">로그인하고 전체 결과를 확인해보세요.</p><button class="primary kakao icon-button" data-action="login-demo"><img class="button-icon kakao-symbol" src="assets/kakao-symbol.svg" alt="" aria-hidden="true">카카오로 3초 만에 확인하기</button><button class="secondary icon-button" data-action="share"><img class="button-icon" src="assets/share.svg" alt="" aria-hidden="true">친구에게 공유하기</button></div></dialog>
+<dialog id="share-dialog" aria-labelledby="share-title"><div class="dialogbox"><h3 id="share-title">카카오 공유 카드 시안</h3><div class="sharecard"><div class="kicker">탈모 판독기</div><div id="share-age-block" hidden><p class="share-age-label">예상 대머리 나이</p><p class="share-age"><strong id="share-age"></strong><span>세</span></p></div><p class="roast" id="share-roast"></p><p class="fine">사진 기반 재미용 결과이며 의학적 진단·예측이 아닙니다.</p></div><p class="fine" id="share-scope"></p><button class="primary" data-action="close-share">미리보기 닫기</button></div></dialog>
+<script src="result-motion.js"></script>
+<script src="character-policy.js"></script>
+<script src="landing-character.js"></script>
+<script>
+// 화면 합의를 위한 모의 UI. 실제 촬영·분석·OAuth·저장·공유는 실행하지 않음.
+const questions=[{title:'현재 만 나이를<br>알려주세요.',age:true},{title:'최근 6개월 동안<br>어떤 변화가 있었나요?',options:['변화가 없어요','이마 양쪽이 더 깊어졌어요','정수리가 더 비어 보여요','전체적으로 숱이 줄었어요','모발에 힘이 약해졌어요','잘 모르겠어요']},{title:'이런 증상도 함께 있나요?',options:['머리카락이 갑자기 많이 빠져요','동그랗게 빈 곳이 있어요','통증이나 심한 가려움이 있어요','없어요','잘 모르겠어요']},{title:'아버지에게도<br>비슷한 변화가 있나요?',desc:'이마 양쪽이 뒤로 들어갔거나 정수리의 숱이 줄어드셨나요?',options:['있어요','없어요','잘 모르겠어요']},{title:'아버지는 언제부터<br>눈에 띄었나요?',options:['30세 전','30대','40대','50세 이상','잘 모르겠어요']},{title:'외가 쪽에도<br>비슷한 변화가 있나요?',options:['외할아버지','어머니','두 분 모두','없어요','잘 모르겠어요']},{title:'친할아버지나<br>친형제는 어떤가요?',desc:'선택 질문이에요. 모르거나 답하기 어렵다면 넘어가도 괜찮아요.',options:['친할아버지','친형제','둘 다','없어요','모름 · 건너뛰기']},{title:'지금 탈모 치료나<br>관리를 하고 있나요?',options:['하지 않아요','처방약','바르는 치료제','시술 · 이식','생활 · 제품 관리']},{title:'언제부터<br>시작하셨나요?',options:['1개월 미만','1~3개월','3~6개월','6개월 이상','잘 모르겠어요']}];
+
+const screens=[['landing','00 랜딩'],['start','01 시작'],['camera','02 이마 촬영'],['preview','03 사진 확인'],['optional','04 정수리 선택'],['questions','05 내 머리 알아보기'],['analyzing','06 분석 중'],['teaser','07 총평 선공개'],['full','08 전체 결과'],['diary','09 내 기록']];
+const notes={landing:['랜딩 / 먼저 혹하게','도발적인 카피와 가상 결과 예시를 보고 내 이마 확인하기를 누르면 동의 화면으로 이동합니다.'],start:['시작 / 촬영 전 동의','랜딩에서 참여를 선택한 뒤 성인·약관·농담 참여 체크를 확인합니다. 브랜드 헤더는 없습니다.'],camera:['촬영 / 필수 한 장','이마·헤어라인부터 촬영하고 사용 전 직접 확인합니다.'],optional:['선택 / 정수리는 다음에','정수리 추가 또는 이마 사진만으로 계속할 수 있습니다.'],questions:['문진 / 답하면 다음 질문','나이는 별도 화면, 이후에는 같은 화면에 답변과 다음 질문이 쌓입니다. 이 문진 영역만 스크롤할 수 있습니다.'],analyzing:['분석 중 / 친절한 안내','단계·지연·실패 문구를 과장 없이 안내합니다.'],teaser:['선공개 / 총평과 사진','상세 확인 버튼을 누르면 이 화면 위에 로그인·공유 팝업이 열립니다. 사진 조작 줄은 시안 전용입니다.'],full:['전체 결과 / 스크롤 보고서','총평·사진·두 수치 다음에 미래 니 와이프 얼굴을 보여줍니다. 공유는 헤더 아이콘과 하단 카카오 버튼에 둡니다.'],diary:['내 기록 / 최근 30일','최근 30일 요약과 날짜별 기록을 한 리스트에 모았습니다. 항목을 누르면 해당 날짜의 보고서를 엽니다.']};
+let age=24,second=true,question=0,current='landing',photoIndex=0,paused=false,timer=null,selectedRecordId=null,diaryScroll=0,editingQuestion=null,shareFromLogin=false;
+let characterOverride='auto',characterState='ready';
+const answers={},checks={adult:false,terms:false,roast:false};
+const root=document.getElementById('device'),reduced=matchMedia('(prefers-reduced-motion: reduce)');
+const resultMotion=createResultMotion(root,reduced);
+const brand=(withShare=false)=>`<div class="brand"><a class="brand-home" href="#landing" data-home aria-label="탈모 판독기 홈"><img class="brand-logo" src="assets/brand/bald-mark.png" alt=""><span class="brand-identity"><strong>탈모 판독기</strong><span>AI로 보는 내 머리</span></span></a>${withShare?'<button class="header-share" data-action="share" aria-label="결과 공유하기"><img src="assets/share.svg" alt="" aria-hidden="true"></button>':current==='landing'?'<a class="brand-record" href="#diary" data-records>내 기록</a>':''}</div>`;
+const tone=(young,older=young)=>age>=35?older:young;
+const records=[
+  {id:'2026-09-09',date:'2026.09.09',label:'9월 9일',score:40,crown:25,note:'같은 방, 같은 조명으로 촬영',expires:'10.09',second:true},
+  {id:'2026-09-05',date:'2026.09.05',label:'9월 5일',score:45,crown:30,note:'관리 시작. 오늘부터 사진도 남김',expires:'10.05',second:true},
+  {id:'2026-09-01',date:'2026.09.01',label:'9월 1일',score:45,crown:30,note:'첫 기록. 앞머리 올리고 촬영',expires:'10.01',second:true}
+];
+const reportData=()=>records.find(r=>r.id===selectedRecordId)||records[0];
+const roast=(r=current==='full'?reportData():records[0])=>r.score>40?tone('와 씨… 양옆 선 좀 봐. 가운데랑 차이 꽤 나네.','양옆 선이 눈에 띄네요. 가운데와 차이가 꽤 납니다.'):tone('와 씨… 이마 양옆이 깊네. 가운데 숱이랑 차이 확 난다.','이마 양옆이 깊네요. 가운데 숱과 차이가 확실히 보입니다.');
+const shareButton=()=>`<button class="primary kakao icon-button" data-action="share"><img class="button-icon kakao-symbol" src="assets/kakao-symbol.svg" alt="" aria-hidden="true">카카오톡 공유하기</button>`;
+const img=(kind='hairline',cls='camera-photo')=>`<img class="photo ${cls}" src="assets/${kind}.svg" alt="${kind==='hairline'?'이마':'정수리'} 시안용 도식">`;
+const view=(name,body)=>{const key=name.split(' ')[0],withBrand=['landing','full','diary'].includes(key);return `<section class="view ${name}${withBrand?'':' without-brand'}">${withBrand?brand(key==='full'):''}${body}</section>`;};
+const title=(step,heading,desc='')=>`<div class="step">${step}</div><h2>${heading}</h2>${desc?`<p class="desc">${desc}</p>`:''}`;
+const button=(text,go,style='primary')=>`<button class="${style}" data-go="${go}">${text}</button>`;
+const carousel=(includeCrown=second)=>`<div class="photoarea carousel" data-photo-count="${includeCrown?2:1}">${img('hairline','carouselphoto')}<div class="photolabel" id="photo-label">이마 · 시안용 도식</div></div><div class="carouseltools preview-only" aria-label="시안 전용 사진 조작"><span class="preview-tools-label">시안 조작</span><span id="photo-count">01 / ${includeCrown?'02':'01'}</span>${includeCrown?'<div><button data-action="photo-prev" aria-label="이전 사진">←</button><button data-action="photo-pause" id="pause-button">일시정지</button><button data-action="photo-next" aria-label="다음 사진">→</button></div>':''}</div>`;
+function reportAnswerCopy(r){
+  const saved=selectedRecordId?(r.answers||{}):answers;
+  const labels={1:'최근 6개월 변화',2:'함께 있는 증상',3:'아버지의 비슷한 변화',4:'아버지에게 처음 눈에 띈 시기',5:'외가의 비슷한 변화',6:'친할아버지·친형제',7:'현재 관리',8:'관리 시작 시기'};
+  const supplied=Object.entries(labels).filter(([id])=>questions[id].options.includes(saved[id])&&(id!=='4'||saved[3]==='있어요')&&(id!=='8'||(saved[7]&&saved[7]!=='하지 않아요'))).map(([id,label])=>`${label}: ${saved[id]}`);
+  return supplied.length?`<p class="bodycopy">${supplied.join('<br>')}</p>`:`<p class="bodycopy">${tone('이마 선이랑 머리숱은 사진에서 보고, 최근 변화와 가족력은 입력한 답변에서 확인해. 사진 관찰과 문진을 구분해서 읽는 방식이야.','이마 선과 머리숱은 사진에서, 최근 변화와 가족력은 입력한 답변에서 확인합니다. 사진 관찰과 문진을 구분해서 읽는 방식입니다.')}</p>`;
+}
+function report(){
+  const r=reportData(),hasCrown=selectedRecordId?r.second:second;
+  const hero=`<div class="result-meta">${selectedRecordId?`<button class="textbutton record-back" data-action="back-diary">← 내 기록</button>`:'<span>오늘의 판독</span>'}<span>${r.date} · ${hasCrown?'이마·정수리':'이마'}</span></div>
+    <div class="result-verdict"><p class="roast">${roast(r)}</p></div>${carousel(hasCrown)}
+    <div class="result-stats"><div class="result-stat progress-stat"><h2>탈모 진행도</h2><div class="stat-value">${r.score}<span>%</span></div><p>${tone('양옆부터 티 나는 중','양옆부터 티가 납니다')}</p></div><div class="result-stat age-stat"><h2>예상 대머리 나이</h2><div class="stat-value">${age+8}<span>세</span></div><p>보수적 예상치</p></div></div>
+    `;
+  const sections=[
+    ['이번 사진의 핵심',tone('아니 양옆이 왜 이래','양옆 선이 눈에 띄네요'),`<p class="bodycopy">${tone('가운데는 꽤 남아 있는데 양옆은 들어가 있네. 사진에서 이쪽이 딱 눈에 띈다. 전체 숱보다는 이마 양쪽을 먼저 봐야겠음.','가운데 숱은 꽤 있는데 양옆 선이 들어가 있습니다. 이번 사진에서는 이쪽이 먼저 눈에 들어오네요.')}</p><div class="note-card"><b>여기, 이마 양쪽</b><p>${tone('가운데 머리숱이랑 비교해봐. 양끝이 더 깊게 들어가 있어서 이마가 넓어 보이는 거야.','가운데와 비교하면 양끝이 더 깊게 들어가 있습니다. 이마가 넓어 보이는 데는 이 부분의 영향이 있겠네요.')}</p></div>`],
+    ['부위별 분석',hasCrown?tone('정수리는 그래도 괜찮네','정수리는 그래도 괜찮네요'):'이마부터 좀 보자',`<div class="metric"><span>이마·헤어라인</span><b>${r.score}%</b><div class="meter"><i style="width:${r.score}%"></i></div><small>${tone('양옆 선이 들어간 게 먼저 보이고, 바로 뒤쪽도 군데군데 덜 덮여 있다. 가운데랑 양끝을 나란히 봐봐.','양옆 선이 들어가 있고 그 뒤쪽도 일부 덜 덮여 있습니다. 가운데와 양끝을 나란히 보시면 차이가 보입니다.')}</small></div>${hasCrown?`<div class="metric"><span>정수리</span><b>${r.crown}%</b><div class="meter"><i style="width:${r.crown}%"></i></div><small>${tone('가마 주변은 조금 보이는데 그 바깥은 꽤 잘 덮여 있네. 이마 보고 놀랐는데 정수리까지 그러진 않아서 다행임.','가마 주변은 조금 보이지만 그 바깥은 꽤 잘 덮여 있습니다. 이마와 비교하면 이쪽은 한결 낫네요.')}</small></div>`:`<p class="bodycopy">이번엔 이마 사진으로 확인했어. 다음에 정수리 사진도 올리면 같이 볼 수 있어.</p>`}`],
+    ['패턴 해설',tone('양옆이랑 가운데 차이 보이지?','양옆과 가운데 차이가 보이시죠?'),`<p class="bodycopy">${tone('이번 사진은 가운데보다 양옆 선이 안쪽으로 들어간 모양이 보여. 앞쪽 숱은 꽤 남아 있네. 선의 모양이랑 머리카락이 덮인 정도를 나눠서 봤어.','이번 사진은 가운데보다 양옆 선이 안쪽으로 들어간 모양입니다. 앞쪽 숱은 꽤 남아 있습니다. 선의 모양과 머리카락이 덮인 정도를 나눠서 봤습니다.')}</p><div class="note-card"><b>사진에서 본 순서</b><p>이마 선의 모양 → 앞쪽 머리숱 → 정수리 머리숱</p></div>`],
+    ['문진과의 연결',tone('사진이랑 답변을 같이 보자','사진과 답변을 같이 보시죠'),`${reportAnswerCopy(r)}<div class="note-card"><b>사진 점수와 문진</b><p>${tone('현재 사진 점수에 가족력을 더하지는 않아. 문진은 사진과 함께 읽는 배경 정보야.','현재 사진 점수에 가족력을 가산하지 않습니다. 문진은 사진과 함께 읽는 배경 정보입니다.')}</p></div><p class="fine">수치는 가상 예시예요. 기록 메모: ${r.note}</p>`],
+    ['예상 대머리 나이',tone('잠깐, '+(age+8)+'살이라고?',(age+8)+'세라니, 생각보다 가깝죠?'),`<div class="futurebox"><span>보수적 예상치</span><strong>${age+8}<small>세</small></strong></div><p class="bodycopy">${tone('지금 사진과 답변을 놓고 계산하면 '+(age+8)+'세쯤. 8년이면 한참 남았네 싶지? 근데 8년 전 사진 찾아보면 별로 옛날 같지도 않음 ㅋㅋ.','지금 사진과 답변을 반영하면 '+(age+8)+'세쯤으로 나옵니다. 8년이면 꽤 남은 것 같지만, 8년 전 사진을 떠올려보면 또 그렇지만도 않죠. 오늘 모습을 기록해두시면 다음에 비교하기 좋겠습니다.')}</p>`],
+    ['관리 가이드',tone('그래서 이제 뭐 하면 됨?','그래서 이제 뭘 하면 될까요?'),`<ul class="list"><li><b>할 것</b>${tone('다음에도 같은 조명, 같은 각도로 찍어봐. 저번엔 역광이고 이번엔 조명 빵빵하면 사진끼리 비교가 안 되잖아.','다음에도 같은 조명과 각도로 촬영하세요. 사진 조건을 맞춰두면 달라진 부분을 보기 편합니다.')}</li><li><b>할 것</b>${tone('갑자기 많이 빠지거나 아프면 피부과에서 확인받고. 그럴 땐 탈모갤에 사진만 올려두고 기다리지 말자.','갑자기 많이 빠지거나 통증이 있으면 피부과에서 확인받으세요. 커뮤니티 답변만 기다리실 일은 아닙니다.')}</li><li><b>하지 말 것</b>${tone('이 점수 보고 먹던 약 끊거나 용량 바꾸기. 약 얘기는 처방해준 의사랑 해.','이 점수만으로 처방약을 끊거나 용량을 바꾸지 마세요. 약은 처방한 의사와 상의하세요.')}</li><li><b>하지 말 것</b>${tone('사진 한 번 잘 나왔다고 샴푸 후기부터 쓰기. 같은 조건으로 찍은 사진부터 좀 쌓아보자.','사진 한 장의 차이로 제품 효과를 판단하지 마세요. 같은 조건에서 찍은 기록을 먼저 모아보시죠.')}</li></ul>`],
+    ['분석 기준과 출처','이거 뇌피셜 아님?<br>놀랍게도 실제 연구 논문 <span class="keep-together">기반이다 ㅋㅋ</span>',`<p class="bodycopy">${tone('이마 선의 모양과 앞쪽·정수리 숱을 나눠 보는 기준은 아래 연구에서 참고했어. 지금 보이는 '+r.score+'%는 그 관찰을 서비스 기준으로 정리한 사진 지수야. 예상 나이는 여기에 입력한 나이와 문진을 반영해서 계산했어.','이마 선의 모양과 앞쪽·정수리 숱을 나눠 보는 기준은 아래 연구를 참고했습니다. '+r.score+'%는 그 관찰을 서비스 기준으로 정리한 사진 지수입니다. 예상 나이에는 입력한 나이와 문진을 반영했습니다.')}</p><div class="source-links"><a href="https://pubmed.ncbi.nlm.nih.gov/17467851/" target="_blank" rel="noopener">BASP 분류 원논문 · JAAD, 2007 ↗</a><a href="https://www.aad.org/public/diseases/hair-loss/treatment/diagnosis-treat" target="_blank" rel="noopener">미국피부과학회(AAD) · 탈모 진단·치료 ↗</a></div>`],
+    ['내 기록',tone('오늘 사진은 남겨놔 ㅋㅋ','오늘 사진은 남겨두시죠'),`<p class="bodycopy">${tone('이왕 이마 깐 거, 기록도 남겨놔. 다음에 같은 부위로 찍으면 오늘 사진이랑 나란히 볼 수 있어.','이왕 촬영한 사진, 기록도 남겨두시죠. 다음에 같은 부위로 촬영하면 오늘 사진과 나란히 볼 수 있습니다.')}</p>${button('내 기록 모아보기','diary')}<p class="fine">사진·기록은 각각 30일 뒤 삭제돼요. 계정은 유지돼요.</p>`]
+  ];
+  const content=sections.map(([section,heading,body],i)=>`<section class="report-section"><div class="step">${String(i+1).padStart(2,'0')} / ${section}</div><h2>${heading}</h2><div class="report-content">${body}</div></section>`).join('');
+  return view('full result-scroll',`<div class="result-hero">${hero}</div>${LandingCharacter.character({score:r.score,expectedAge:age+8,age,override:characterOverride,state:characterState})}<div class="report-intro">${tone('사진 좀 더 자세히 보자.','사진을 조금 더 자세히 볼까요.')} <span>가상 예시</span></div>${content}<footer class="report-footer"><p>탈모일 것 같은 친구한테 보내봐</p>${shareButton()}<span class="fine">사진 기반 재미용 결과 · 의학적 진단·예측이 아니에요.</span></footer>`);
+}
+function diary(){
+  return view('diary diary-scroll',`<div class="diary-heading"><div><div class="step">최근 30일</div><h2>내 머리 변천사</h2></div><img class="tossasset" src="assets/toss-record.svg" alt=""></div><p class="desc">${tone('기억으로 우기지 말고, 사진으로 보자.','기억보다 사진이 정확히 남습니다.')}</p>
+    <div class="diary-overview"><div><span>최근 이마 사진 지수</span><strong>40<small>%</small></strong></div><div class="diary-change"><strong>−5%p</strong><span>첫 기록과 비교</span></div><svg viewBox="0 0 300 54" role="img" aria-label="9월 1일 45%, 9월 5일 45%, 9월 9일 40%"><path d="M8 15 L150 15 L292 42" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/><g fill="var(--action)"><circle cx="8" cy="15" r="4"/><circle cx="150" cy="15" r="4"/><circle cx="292" cy="42" r="4"/></g></svg><div class="diary-chart-labels"><span>09.01</span><span>09.05</span><span>09.09</span></div></div>
+    <p class="fine diary-limit">사진 지수의 차이예요. 실제 개선이나 관리 효과를 뜻하지 않아요.</p><div class="diary-list-heading"><h3>쌓인 기록</h3><span>${records.length}건</span></div><div class="record-list">${records.map(r=>`<button class="record-item" data-report-id="${r.id}" aria-label="${r.label} 분석 결과 보기"><img src="assets/hairline.svg" alt=""><span class="record-text"><strong>${r.label}</strong><span>이마·정수리 · ${r.note}</span><small>${r.expires} 삭제 예정</small></span><span class="record-score">${r.score}<small>%</small></span><span class="record-chevron" aria-hidden="true">›</span></button>`).join('')}</div>
+    <div class="diary-actions">${button('오늘 사진 남기기','camera')}<p class="fine">기록은 각각 30일 동안 볼 수 있어요. 계정은 유지돼요.</p></div>`);
+}
+function surveyIds(){
+  const ids=[];
+  for(let i=1;i<questions.length;i++){
+    if(i===4&&answers[3]!=='있어요')continue;
+    if(i===8&&answers[7]==='하지 않아요')continue;
+    ids.push(i);if(!answers[i])break;
+  }
+  return ids;
+}
+function survey(){
+  const ids=surveyIds(),complete=ids.every(i=>answers[i]);
+  const cards=ids.map(i=>{
+    const q=questions[i],expanded=!answers[i]||editingQuestion===i;
+    return `<article class="question-card ${expanded?'active':'answered'}" data-question="${i}"><div class="step">내 머리 알아보기 · ${i+1}</div><h2>${q.title}</h2>${expanded?`${q.desc?`<p class="desc">${q.desc}</p>`:''}<div class="options">${q.options.map(x=>`<button class="option ${answers[i]===x?'selected':''}" data-answer="${x}" data-index="${i}">${x}</button>`).join('')}</div>`:`<div class="answer-receipt"><span>${answers[i]}</span><button class="textbutton" data-edit="${i}" aria-label="${i+1}번 답변 수정">수정</button></div>`}</article>`;
+  }).join('');
+  return view('question-conversation',`<div class="question-top"><button class="back" data-action="question-back" aria-label="나이 입력으로 돌아가기">←</button><span>답하면 다음 질문이 나타나요</span></div><div class="question-feed" tabindex="0" aria-label="문진 질문과 답변">${cards}${complete?'<p class="survey-done">답변을 모두 확인했어요.</p>':''}</div><div class="screen-actions"><button class="primary" data-action="survey-analyze" ${complete?'':'disabled'}>${complete?'내 결과 확인하기 →':'답변을 이어서 선택해주세요'}</button><p class="fine center">분석 수치는 가상 예시입니다.</p></div>`);
+}
+function scrollToQuestion(index){const feed=root.querySelector('.question-feed'),card=root.querySelector(`[data-question="${index}"]`);if(feed&&card)feed.scrollTo({top:card.offsetTop,behavior:reduced.matches?'instant':'smooth'});}
+function content(name){
+  if(name==='landing')return view('landing',LandingCharacter.landing());
+  if(name==='start')return view('start consent-only',`<div class="question-top"><button class="back" data-go="landing" aria-label="랜딩으로 돌아가기">←</button><span>촬영 전 확인</span></div><div class="consent-heading"><h2>시작하기 전에<br>확인해주세요.</h2><p class="consent-intro">본인 사진으로만 참여해주세요.<br>확인이 끝나면 이마부터 촬영해요.</p></div><div class="checks"><label class="check"><input type="checkbox" data-check="adult" ${checks.adult?'checked':''}><span>만 19세 이상이며 본인 사진을 사용합니다.</span></label><label class="check"><input type="checkbox" data-check="terms" ${checks.terms?'checked':''}><span><a href="privacy.html" target="_blank" rel="noopener">개인정보 처리방침</a> 및 <a href="terms.html" target="_blank" rel="noopener">이용약관</a>에 동의합니다.</span></label><label class="check"><input type="checkbox" data-check="roast" ${checks.roast?'checked':''}><span>어떤 결과가 나와도 상처받지 않고 개발자를 고소하지 않겠습니다.</span></label></div><div class="screen-actions"><button class="primary" data-action="start" ${Object.values(checks).every(Boolean)?'':'disabled'}>동의하고 이마 촬영하기 →</button></div>`);
+  if(name==='camera')return view('capture camera',`${title('첫 번째 사진 · 필수','이마부터 까봅시다','앞머리를 올려 양쪽 헤어라인이 보이게 찍어주세요.')}<div class="photoarea">${img()}<div class="corner"></div></div><div class="tips"><span>앞머리 올리기</span><span>고른 조명</span><span>필터 없이</span></div><div class="screen-actions">${button('카메라로 촬영','preview')}${button('사진첩에서 선택','preview','textbutton')}<p class="fine center">시안에서는 촬영 대신 예시 사진으로 이동해요.</p></div>`);
+  if(name==='preview'||name==='crown-preview'){const crown=name==='crown-preview';return view('capture',`${title('촬영한 사진 확인',crown?'정수리가 잘 보이나요?':'이 사진으로 확인할까요?','선명하게 보이는지 확인해주세요.<br>아직 사진을 업로드하지 않았어요.')}<div class="photoarea">${img(crown?'crown':'hairline')}</div><div class="screen-actions">${crown?'<button class="primary" data-action="use-crown">이 사진 사용하기 →</button>':button('이 사진 사용하기 →','optional')}${button('다시 찍기',crown?'optional':'camera','textbutton')}</div>`);}
+  if(name==='optional')return view('capture',`${title('두 번째 사진 · 선택','정수리도 확인할까요?','추가하면 정수리의 숱 분포도 볼 수 있어요.<br>이마 사진만으로 계속해도 괜찮아요.')}<div class="photoarea">${img('crown')}</div><div class="screen-actions"><button class="primary" data-action="crown">정수리 촬영하기</button><button class="textbutton" data-action="skip-crown">이마 사진만으로 계속 →</button></div>`);
+  if(name==='questions'){
+    if(question>0)return survey();
+    return view('questions age-question',`<div class="question-top"><button class="back" data-action="question-back" aria-label="이전 화면">←</button><span>내 머리 알아보기 · 1</span></div>${title('현재 나이',questions[0].title)}<div class="field"><input id="age-input" type="number" min="19" max="79" step="1" inputmode="numeric" value="${age}" aria-label="만 나이"><span>세</span></div><div class="screen-actions"><button class="primary" data-action="question-next">다음 →</button><p class="fine center">분석 수치는 가상 예시입니다.</p></div>`);
+  }
+  if(name==='analyzing')return view('analyzing',`<div class="analysis-heading"><div class="step">사진 접수 완료</div><span class="analysis-live"><i></i> 분석 중</span></div><h2 id="heading">사진을 살펴보고 있어요.</h2><p class="desc" id="description">헤어라인과 두피가 드러나는 부분을 확인하고 있어요.</p><div class="photoarea analysis-visual"><img class="photo loadingphoto" src="assets/hairline.svg" alt="시안용 이마 도식"><div class="analysis-frame"></div><div class="scanline" id="scan"></div><span class="analysis-photo-tag">이마 사진 확인 중</span></div><ol class="analysis-steps" aria-label="사진 분석 단계"><li class="done"><span class="phase-icon">✓</span><div><strong>사진 전달 완료</strong><p>분석할 사진이 준비됐어요</p></div><span class="phase-state">완료</span></li><li class="current" aria-current="step"><span class="phase-icon"><i class="spinner"></i></span><div><strong>사진 분석 중</strong><p>헤어라인과 두피 노출을 살펴봐요</p></div><span class="phase-state">진행 중</span></li><li class="waiting"><span class="phase-icon">3</span><div><strong>결과 정리</strong><p>총평과 부위별 내용을 정리할 차례예요</p></div><span class="phase-state">대기</span></li></ol><div class="screen-actions preview-only"><button class="secondary" data-go="teaser">완료 후 화면 보기 →</button><p class="fine center">검토용 화면 · 실제 분석을 실행하지 않습니다.</p></div>`);
+  if(name==='teaser')return view('teaser',`<p class="roast">${roast()}</p>${carousel()}<div class="cta-wrap"><button class="primary teaser-login" data-action="open-login">내 탈모 진행도 상세 확인하기</button></div><p class="fine teaser-disclaimer">사진 기반 재미용 총평이며, 의학적 진단이 아닙니다.</p>`);
+  if(name==='full')return report();
+  if(name==='diary')return diary();
+}
+function stop(){clearInterval(timer);timer=null;resultMotion.stop();}
+function rotate(manual=false){if(root.querySelector('.carousel')?.dataset.photoCount!=='2'||(!manual&&(paused||reduced.matches||document.getElementById('reduce-preview').checked||document.hidden||document.querySelector('dialog[open]'))))return;const pic=root.querySelector('.carouselphoto');if(!pic)return;photoIndex=1-photoIndex;pic.src=`assets/${photoIndex?'crown':'hairline'}.svg`;pic.alt=`${photoIndex?'정수리':'이마'} 시안용 도식`;document.getElementById('photo-label').textContent=`${photoIndex?'정수리':'이마'} · 시안용 도식`;document.getElementById('photo-count').textContent=`0${photoIndex+1} / 02`;}
+function show(name){
+  const legacyLogin=name==='login';if(legacyLogin)name='teaser';
+  if(name.startsWith('record-')){selectedRecordId=records.find(r=>r.id===name.slice(7))?.id||null;name=selectedRecordId?'full':'diary';}
+  if(!screens.some(x=>x[0]===name)&&name!=='crown-preview')name='landing';stop();current=name;photoIndex=0;paused=reduced.matches;root.innerHTML=content(name);
+  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.go===name));document.getElementById('mobile-nav').value=name==='crown-preview'?'optional':name;
+  const n=notes[name]||['사진 확인','촬영 직후 직접 확인하고 재촬영하거나 사용합니다.'];document.getElementById('note-title').textContent=n[0];document.getElementById('note-body').textContent=n[1];
+  if(root.querySelector('.carousel')?.dataset.photoCount==='2'){timer=setInterval(rotate,4000);if(paused)document.getElementById('pause-button').textContent='재생';}history.replaceState(null,'','#'+(name==='full'&&selectedRecordId?'record-'+selectedRecordId:name));if(name==='diary')root.querySelector('.diary-scroll').scrollTop=diaryScroll;resultMotion.play();if(legacyLogin)document.getElementById('login-dialog').showModal();
+}
+for(const [id,label]of screens){document.getElementById('nav').insertAdjacentHTML('beforeend',`<button data-go="${id}">${label}</button>`);document.getElementById('mobile-nav').insertAdjacentHTML('beforeend',`<option value="${id}">${label}</option>`);}
+document.addEventListener('click',e=>{
+  if(e.target.closest('[data-home]')){e.preventDefault();selectedRecordId=null;show('landing');return;}
+  if(e.target.closest('[data-records]')){e.preventDefault();diaryScroll=0;selectedRecordId=null;show('diary');return;}
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.reportId){diaryScroll=root.querySelector('.diary-scroll').scrollTop;show('record-'+b.dataset.reportId);return;}
+  if(b.dataset.palette){setPalette(b.dataset.palette);return;}
+  if(b.dataset.go){selectedRecordId=null;if(b.dataset.go==='questions')question=0;if(b.dataset.go==='diary')diaryScroll=0;if(b.dataset.go==='full'||b.dataset.go==='camera')selectedRecordId=null;show(b.dataset.go);return;}
+  if(b.dataset.answer){const i=Number(b.dataset.index);if(answers[i]!==b.dataset.answer)Object.keys(answers).filter(k=>Number(k)>i).forEach(k=>delete answers[k]);answers[i]=b.dataset.answer;editingQuestion=null;show('questions');scrollToQuestion(surveyIds().at(-1));return;}
+  if(b.dataset.edit){editingQuestion=Number(b.dataset.edit);show('questions');scrollToQuestion(editingQuestion);return;}
+  switch(b.dataset.action){
+    case 'replay-motion':resultMotion.play();break;
+    case 'start':if(Object.values(checks).every(Boolean))show('camera');break;
+    case 'retry-character':characterState='ready';refreshCharacter();break;
+    case 'crown':second=true;show('crown-preview');break;
+    case 'use-crown':question=0;show('questions');break;
+    case 'skip-crown':second=false;question=0;show('questions');break;
+    case 'question-back':if(question>0){question=0;show('questions');}else show('optional');break;
+    case 'question-next':{const input=document.getElementById('age-input');if(!input.reportValidity()||input.value==='')return;age=Number(input.value);question=1;editingQuestion=null;show('questions');break;}
+    case 'survey-analyze':show('analyzing');break;
+    case 'back-diary':show('diary');break;
+    case 'photo-prev':case 'photo-next':rotate(true);break;
+    case 'photo-pause':paused=!paused;b.textContent=paused?'재생':'일시정지';break;
+    case 'open-login':resultMotion.finish();document.getElementById('login-dialog').showModal();break;
+    case 'close-login':document.getElementById('login-dialog').close();break;
+    case 'login-demo':document.getElementById('login-dialog').close();selectedRecordId=null;show('full');break;
+    case 'share':openShare();break;
+    case 'close-share':document.getElementById('share-dialog').close();break;
+  }
+});
+function refreshCharacter(){
+  document.getElementById('character-state').value=characterState;
+  const section=root.querySelector('.future-character');if(!section)return;
+  section.outerHTML=LandingCharacter.character({score:reportData().score,expectedAge:age+8,age,override:characterOverride,state:characterState});
+}
+root.addEventListener('error',event=>{if(event.target.matches?.('.character-image')){characterState='error';refreshCharacter();}},true);
+function openShare(){
+  resultMotion.finish();
+  const login=document.getElementById('login-dialog'),share=document.getElementById('share-dialog');
+  shareFromLogin=login.open;if(login.open)login.close();
+  const full=current==='full';document.getElementById('share-age-block').hidden=!full;
+  document.getElementById('share-age').textContent=age+8;
+  share.classList.toggle('with-age',full);
+  document.getElementById('share-roast').textContent=roast();
+  document.getElementById('share-scope').textContent=full?'실제 서비스에서는 버튼을 누르면 카카오톡 친구·채팅방 선택 화면이 열립니다. 지금은 연결 전 카드 시안이에요. 원본 사진·문진·다이어리는 공유하지 않아요.':'실제 서비스에서는 카카오톡에서 친구·채팅방을 선택해 전송합니다. 현재는 연결 전 시안이며 로그인 전 숫자와 원본 사진은 공유하지 않아요.';
+  share.showModal();
+}
+document.getElementById('share-dialog').addEventListener('close',()=>{if(shareFromLogin){shareFromLogin=false;document.getElementById('login-dialog').showModal();}});
+document.querySelectorAll('dialog').forEach(dialog=>dialog.addEventListener('click',event=>{if(event.target!==dialog)return;const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();}));
+document.addEventListener('change',e=>{if(e.target.id==='character-variant'){characterOverride=e.target.value;refreshCharacter();return;}if(e.target.id==='character-state'){characterState=e.target.value;refreshCharacter();return;}if(e.target.id==='reduce-preview'){resultMotion.setReduced(e.target.checked);return;}if(e.target.dataset.check){checks[e.target.dataset.check]=e.target.checked;root.querySelector('[data-action="start"]').disabled=!Object.values(checks).every(Boolean);}if(e.target.id==='demo-age'){age=Number(e.target.value);show(current);}if(e.target.id==='mobile-nav'){diaryScroll=0;selectedRecordId=null;if(e.target.value==='questions')question=0;show(e.target.value);}if(e.target.id==='mobile-palette')setPalette(e.target.value);});
+function setPalette(value){const t={blue:['블루','#3182F6','#1B64DA'],teal:['틸','#18A5A5','#0C8585'],mono:['모노','#191F28','#333D4B']}[value];document.documentElement.dataset.palette=value;document.getElementById('mobile-palette').value=value;document.getElementById('palette-label').textContent=`컬러 토큰 · ${t[0]} 선택됨`;document.getElementById('palette-values').textContent=`포인트 ${t[1]} · 버튼 ${t[2]}`;document.querySelectorAll('.palette-options button').forEach(b=>b.classList.toggle('selected',b.dataset.palette===value));}
+show(location.hash.slice(1)||'landing');
+</script></body></html>

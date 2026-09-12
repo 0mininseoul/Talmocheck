@@ -1,0 +1,11 @@
+{
+  "purpose": "One deployment build-token exchange only; no paid inference, no runtime endpoint or source changes",
+  "targetTeam": "team_USVQhzAzs57gIGsmuHIRKv3f",
+  "targetProject": "prj_p18qAtA4P5N0iGsJkGE28ldt3VW7",
+  "overriddenField": "buildCommand",
+  "buildCommand": "npm run build:vercel && node --input-type=module -e \"import{vertexAuthOptions as a}from'./server/vertex-auth.mjs';try{if(!(await(await a(process.env)).authClient.getAccessToken()).token)throw 0;console.log('WIF_OK')}catch{process.exit(1)}\"",
+  "commandLength": 239,
+  "maxCommandLength": 256,
+  "allOtherFieldsFrom": "vercel.json",
+  "identityEnforcement": "Google STS validates signed token against exact issuer/team/project/production condition already read back. Existing vertex-auth.mjs forbids local identity fallback on Vercel."
+}

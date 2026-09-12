@@ -1,0 +1,21 @@
+{
+  "checkedAt": "2026-09-12T11:41:02.116Z",
+  "id": "dpl_4CSqHdzjZsGYCErSA61ciE7ffxtb",
+  "status": "READY",
+  "ownerId": "team_USVQhzAzs57gIGsmuHIRKv3f",
+  "projectId": "prj_p18qAtA4P5N0iGsJkGE28ldt3VW7",
+  "url": "hair-loss-diagnostic-6msyuux3x-0minseouls-projects.vercel.app",
+  "alias": [
+    "hair-loss-diagnostic.vercel.app",
+    "hair-loss-diagnostic-0minseouls-projects.vercel.app"
+  ],
+  "regions": [
+    "icn1"
+  ],
+  "wifBuildTokenExchangeVerified": true,
+  "markerLines": [
+    "2026-09-12T11:37:57.657Z  WIF_OK"
+  ],
+  "paidInferenceRequested": false,
+  "scope": "Actual production build token exchange; runtime inference was not repeated"
+}

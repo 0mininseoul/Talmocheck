@@ -1,0 +1,14 @@
+{
+  "startedAt": "2026-09-12T11:35:52.802Z",
+  "finishedAt": "2026-09-12T11:36:27.031Z",
+  "targetTeam": "team_USVQhzAzs57gIGsmuHIRKv3f",
+  "targetProject": "prj_p18qAtA4P5N0iGsJkGE28ldt3VW7",
+  "success": true,
+  "urls": [
+    "https://hair-loss-diagnostic-lggogl4wl-0minseouls-projects.vercel.app",
+    "https://hair-loss-diagnostic.vercel.app"
+  ],
+  "buildVerificationOverride": true,
+  "wifBuildTokenExchangeVerified": false,
+  "paidInferenceRequested": false
+}

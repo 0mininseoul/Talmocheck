@@ -1,0 +1,18 @@
+{
+  "verifiedAt": "2026-09-12T11:11:59.520Z",
+  "email": "ym5373@gachon.ac.kr",
+  "accountId": "team_USVQhzAzs57gIGsmuHIRKv3f",
+  "projectId": "prj_p18qAtA4P5N0iGsJkGE28ldt3VW7",
+  "name": "hair-loss-diagnostic",
+  "paused": true,
+  "sourceAccountProjectAbsent": true,
+  "canonicalDomain": "hair-loss-diagnostic.vercel.app",
+  "domainNames": [
+    "hair-loss-diagnostic.vercel.app"
+  ],
+  "environmentCount": 31,
+  "oidc": {
+    "enabled": true,
+    "issuerMode": "team"
+  }
+}

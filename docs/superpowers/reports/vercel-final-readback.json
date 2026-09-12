@@ -1,0 +1,13 @@
+{
+  "checkedAt": "2026-09-12T11:41:28.688Z",
+  "accountEmail": "ym5373@gachon.ac.kr",
+  "team": "team_USVQhzAzs57gIGsmuHIRKv3f",
+  "project": "prj_p18qAtA4P5N0iGsJkGE28ldt3VW7",
+  "name": "hair-loss-diagnostic",
+  "paused": false,
+  "productionDeploymentId": "dpl_4CSqHdzjZsGYCErSA61ciE7ffxtb",
+  "environmentKeyCount": 31,
+  "localBuildCommand": "npm run build:vercel",
+  "projectBuildCommand": null,
+  "repositoryAccountVerified": true
+}

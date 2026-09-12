@@ -1,0 +1,102 @@
+{
+  "cliVersion": "54.7.1",
+  "walker": "@vercel/client buildFileTree/getVercelIgnore bundled in CLI",
+  "selectedFileCount": 52,
+  "configuredFunctions": [
+    "api/app.mjs",
+    "api/runtime-queue.mjs",
+    "api/runtime-cron.mjs"
+  ],
+  "directoryChecks": {
+    "api": {
+      "bareIgnored": false,
+      "slashIgnored": false
+    },
+    "server": {
+      "bareIgnored": false,
+      "slashIgnored": false
+    },
+    "server/assets": {
+      "bareIgnored": false,
+      "slashIgnored": false
+    },
+    "public": {
+      "bareIgnored": false,
+      "slashIgnored": false
+    },
+    "docs": {
+      "bareIgnored": false,
+      "slashIgnored": false
+    },
+    "docs/designs": {
+      "bareIgnored": false,
+      "slashIgnored": false
+    }
+  },
+  "excludedProbes": [
+    ".env",
+    ".env.local",
+    ".env.production",
+    "tests/example.js",
+    "docs/superpowers/reports/task-6-report.md",
+    "docs/designs/index.html",
+    "credentials.json",
+    "private/config.json",
+    ".vercel/project.json",
+    "server/character-image.test.mjs"
+  ],
+  "files": [
+    "api/app.mjs",
+    "api/runtime-cron.mjs",
+    "api/runtime-queue.mjs",
+    "docs/designs/character-policy.js",
+    "package-lock.json",
+    "package.json",
+    "public/admin-core.js",
+    "public/admin.css",
+    "public/admin.html",
+    "public/admin.js",
+    "public/app-core.js",
+    "public/app.css",
+    "public/app.js",
+    "public/assets/PretendardVariable.woff2",
+    "public/assets/TOSSFACE-LICENSE.txt",
+    "public/assets/TOSSFACE-NOTICE.txt",
+    "public/assets/brand/bald-mark.png",
+    "public/assets/crown.svg",
+    "public/assets/hairline.svg",
+    "public/assets/kakao-symbol.svg",
+    "public/assets/share.svg",
+    "public/assets/toss-camera.svg",
+    "public/assets/toss-record.svg",
+    "public/assets/toss-search.svg",
+    "public/character-policy.js",
+    "public/index.html",
+    "public/landing-character.css",
+    "public/photo-upload.mjs",
+    "public/privacy.html",
+    "public/prototype.css",
+    "public/result-motion.js",
+    "public/terms.html",
+    "server/admin.mjs",
+    "server/amplitude.mjs",
+    "server/app.mjs",
+    "server/assets/og-brand.png",
+    "server/build-vercel.mjs",
+    "server/character-image.mjs",
+    "server/config.mjs",
+    "server/dispatch.mjs",
+    "server/domain.mjs",
+    "server/images.mjs",
+    "server/operations.mjs",
+    "server/providers.mjs",
+    "server/runtime-maintenance.mjs",
+    "server/runtime-policy.mjs",
+    "server/store.mjs",
+    "server/telemetry.mjs",
+    "server/vercel-runtime.mjs",
+    "server/vertex-auth.mjs",
+    "server/worker.mjs",
+    "vercel.json"
+  ]
+}

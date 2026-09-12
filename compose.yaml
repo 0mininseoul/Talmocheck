@@ -1,0 +1,18 @@
+services:
+  web:
+    build: .
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DEMO_MODE: 'false'
+    ports:
+      - '127.0.0.1:3000:3000'
+    restart: unless-stopped
+  worker:
+    build: .
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DEMO_MODE: 'false'
+    command: ['node', 'server/worker.mjs']
+    restart: unless-stopped

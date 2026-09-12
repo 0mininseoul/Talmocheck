@@ -1,0 +1,43 @@
+{
+  "provider": "openai",
+  "checkedAt": "2026-09-12T09:57:50.677Z",
+  "realDatabase": true,
+  "realProvider": true,
+  "syntheticInput": true,
+  "automaticRetry": false,
+  "outcome": "image-generated-and-storage-verified",
+  "image": {
+    "format": "webp",
+    "width": 853,
+    "height": 1280,
+    "storedBytes": 57862
+  },
+  "requests": [
+    {
+      "id": "cde42403-e8df-4d91-a354-ce6781feb590",
+      "provider": "openai",
+      "model": "gpt-image-2.5-flare",
+      "status": "succeeded",
+      "error": null,
+      "usage": {
+        "input_tokens": 159,
+        "total_tokens": 502,
+        "output_tokens": 343,
+        "input_tokens_details": {
+          "text_tokens": 159,
+          "image_tokens": 0
+        },
+        "output_tokens_details": {
+          "text_tokens": 0,
+          "image_tokens": 343
+        }
+      },
+      "imagesReturned": 1,
+      "estimatedUsd": 0.011085,
+      "startedAt": "2026-09-12T09:57:51.477Z",
+      "endedAt": "2026-09-12T09:58:03.458Z"
+    }
+  ],
+  "nonidentifyingLedgerRetained": true,
+  "previewReviewedAndRemoved": true
+}

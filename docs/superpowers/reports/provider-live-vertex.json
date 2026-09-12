@@ -1,0 +1,31 @@
+{
+  "provider": "vertex",
+  "checkedAt": "2026-09-12T09:57:24.609Z",
+  "realDatabase": true,
+  "realProvider": true,
+  "syntheticInput": true,
+  "automaticRetry": false,
+  "outcome": "response-validated",
+  "qualityAccepted": false,
+  "note": "Authored drawing; does not validate clinical or real-photo accuracy.",
+  "requests": [
+    {
+      "id": "be74f8fc-5cc5-4416-a2fc-1ff545c100ad",
+      "provider": "vertex",
+      "model": "gemini-3.5-flash",
+      "status": "succeeded",
+      "error": null,
+      "usage": {
+        "totalTokenCount": 1669,
+        "promptTokenCount": 1420,
+        "thoughtsTokenCount": 223,
+        "candidatesTokenCount": 26
+      },
+      "imagesReturned": null,
+      "estimatedUsd": 0.004371,
+      "startedAt": "2026-09-12T09:57:25.059Z",
+      "endedAt": "2026-09-12T09:57:28.735Z"
+    }
+  ],
+  "nonidentifyingLedgerRetained": true
+}

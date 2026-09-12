@@ -1,0 +1,1344 @@
+--- before/server/build-vercel.mjs
++++ after/server/build-vercel.mjs
+@@ -0,0 +1,9 @@
++// Offline packaging sanity check. It never initializes a store/provider/client.
++import {access,readFile} from 'node:fs/promises';
++import sharp from 'sharp';
++for(const file of ['public/index.html','public/app.js','public/admin.html','public/character-policy.js','docs/designs/character-policy.js','server/assets/og-brand.png'])await access(new URL(`../${file}`,import.meta.url));
++for(const file of ['app','runtime-queue','runtime-cron'])if(typeof (await import(`../api/${file}.mjs`)).default!=='function')throw new Error(`Invalid function: ${file}`);
++const config=JSON.parse(await readFile(new URL('../vercel.json',import.meta.url),'utf8'));
++if(config.outputDirectory!=='public')throw new Error('Only public files may be published as static assets.');
++await sharp({create:{width:1,height:1,channels:3,background:'white'}}).webp().toBuffer();
++console.log('Vercel entrypoints, policy/assets and native Sharp resolve; no external calls made.');
+--- before/server/runtime-policy.mjs
++++ after/server/runtime-policy.mjs
+@@ -0,0 +1,20 @@
++import {isIP} from 'node:net';
++export const QUEUE_REGION='icn1';
++export function isVercel(env){return env.VERCEL==='1'||Boolean(env.VERCEL_ENV);}
++export function assertProductionRuntime(env){if(!isVercel(env)||env.VERCEL_ENV!=='production'||env.DEMO_MODE==='true')throw new Error('Private Vercel runtime requires the production deployment.');}
++export function canonicalEnvironment(env){
++  if(!env.APP_URL&&isVercel(env)&&env.VERCEL_ENV==='production'){
++    const host=env.VERCEL_PROJECT_PRODUCTION_URL;
++    if(typeof host==='string'&&/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(host))return {...env,APP_URL:`https://${host}`};
++  }
++  return env;
++}
++
++// Vercel overwrites this header at its edge. Local servers never trust it.
++export function clientAddress(req,env){
++  if(isVercel(env)){
++    const ip=req.headers['x-vercel-forwarded-for'];
++    return typeof ip==='string'&&isIP(ip)?ip:'unknown';
++  }
++  return req.ip||'unknown';
++}
+--- before/server/vercel-runtime.mjs
++++ after/server/vercel-runtime.mjs
+@@ -0,0 +1,28 @@
++import {timingSafeEqual,createHash} from 'node:crypto';
++import {loadConfig} from './config.mjs';
++import {SupabaseStore} from './store.mjs';
++import {createProviders} from './providers.mjs';
++import {createApp} from './app.mjs';
++import {createDispatcher} from './dispatch.mjs';
++import {assertProductionRuntime} from './runtime-policy.mjs';
++let runtime;
++export function getRuntime(){
++  assertProductionRuntime(process.env);
++  if(!runtime){const config=loadConfig(),store=new SupabaseStore(config),providers=createProviders(config),dispatcher=createDispatcher({config,store});runtime={config,store,providers,dispatcher,app:createApp({config,store,providers,wake:dispatcher.recoverCommitted})};}
++  return runtime;
++}
++export function cronAuthorized(req,env){
++  if(req.method!=='GET'||typeof env.CRON_SECRET!=='string'||env.CRON_SECRET.length<32)return false;
++  const header=req.headers.authorization;
++  if(typeof header!=='string')return false;
++  const digest=value=>createHash('sha256').update(value).digest();
++  return timingSafeEqual(digest(header),digest(`Bearer ${env.CRON_SECRET}`));
++}
++export function cronHandler({env=process.env,runtimeFactory=getRuntime}={}){
++  return async(req,res)=>{
++    res.setHeader('Cache-Control','no-store');
++    if(req.method!=='GET'){res.setHeader('Allow','GET');res.statusCode=405;return res.end();}
++    if(!cronAuthorized(req,env)){res.statusCode=401;return res.end();}
++    try{assertProductionRuntime(env);await runtimeFactory().dispatcher.wake({type:'maintenance'});res.statusCode=202;res.end();}catch{res.statusCode=503;res.end();}
++  };
++}
+--- before/server/runtime-maintenance.mjs
++++ after/server/runtime-maintenance.mjs
+@@ -0,0 +1,34 @@
++import {checked,operations} from './operations.mjs';
++import {DAY} from './store.mjs';
++// One bounded batch per callback. Durable tombstones survive uncertain uploads.
++export async function maintainRuntime(store,{budgetMs=35000}={}){
++  if(!store.client){await store.cleanup();await operations(store).prune();return;}
++  const deadline=Date.now()+budgetMs,client=store.client,now=new Date(store.clock()).toISOString();
++  const rows=checked(await client.from('analyses').select('id,document').or(`document->>deletedAt.not.is.null,document->>expiresAt.lte.${now}`).order('created_at').limit(5));
++  for(const row of rows){
++    if(Date.now()>=deadline)return;
++    const photos=checked(await client.from('photos').select('path').eq('analysis_id',row.id).limit(25));
++    const transfers=checked(await client.from('storage_transfers').select('path').eq('analysis_id',row.id).eq('cleanup_requested',false).limit(25));
++    await store.removeObjects([...new Set([...photos,...transfers].map(r=>r.path))]);
++    // Never cascade away object pointers when the bounded batch was full.
++    if(photos.length<25&&transfers.length<25)checked(await client.from('analyses').delete().eq('id',row.id));
++  }
++  if(Date.now()>=deadline)return;
++  const transfers=await store.rpc('runtime_due_transfers',{});
++  for(const row of transfers){
++    if(Date.now()>=deadline)return;
++    const a=await store.get(row.analysis_id),paths=[...(a?.photos||[]).flatMap(p=>[p.path,p.thumbnailPath]),a?.report?.character?.path];
++    if(row.cleanup_requested||!a||a.deletedAt||Date.parse(row.expires_at)<=store.clock()||Date.parse(row.created_at)<store.clock()-DAY&&!paths.includes(row.path))await store.removeObjects([row.path]);
++    else checked(await client.from('storage_transfers').update({checked_at:now}).eq('path',row.path));
++  }
++  if(Date.now()>=deadline)return;
++  const revoked=checked(await client.from('revoked_accounts').select('user_id').eq('auth_deleted',false).lte('retry_at',now).order('retry_at').limit(5));
++  for(const row of revoked){
++    if(Date.now()>=deadline)return;
++    // Persist retry timing first, including network failure/termination.
++    checked(await client.from('revoked_accounts').update({retry_at:new Date(store.clock()+3600000).toISOString()}).eq('user_id',row.user_id));
++    const result=await client.auth.admin.deleteUser(row.user_id);
++    if(!result.error||result.error.status===404)checked(await client.from('revoked_accounts').update({auth_deleted:true}).eq('user_id',row.user_id));
++  }
++  if(Date.now()<deadline)await store.rpc('runtime_prune',{});
++}
+--- before/server/README.md
++++ after/server/README.md
+@@ -36,4 +36,8 @@
+ 
+ 테스트는 모든 provider·Auth HTTP를 모의 처리한다. 서버/프론트엔드/관리 테스트를 포함한다. `tests/admin/database-check.sql`은 로컬 Postgres fixture용이며 Storage table stub을 사용한다. 실제 Supabase RLS/Storage/Auth, ADC impersonation, AI 응답, Amplitude 수집/조회 검증은 별도의 승인된 통합 단계다. 원격 CLI는 반드시 `node scripts/supabase-account.mjs ...`를 쓴다.
+ 
+ `server/generate-character.mjs`는 기존 단독 이미지 생성 CLI이며 서비스 원장을 자동 연결하지 않는다. 서비스 비용 추적·검증에는 보고서의 metered provider 호출법을 사용한다. 공통 인물 분기는 `docs/designs/character-policy.js`이고 `score`, `expectedAge`로 정해진 가상 성인 portrait 지시만 사용한다. 실제 사용자의 두피 사진·답변은 OpenAI 이미지 프롬프트에 포함하지 않는다.
++
++## Vercel deployment
++
++The Node24 adapter, private queue consumer, daily authenticated maintenance, keyless Vertex identity and production-only configuration are documented in [vercel-runtime.md](../docs/operations/vercel-runtime.md). Run `npm run build:vercel` for the offline entrypoint/assets/Sharp check. Deploy source so Vercel installs Linux-native dependencies; do not upload a macOS prebuilt bundle. The standalone web/worker/demo commands above retain their local behavior.
+--- before/server/dispatch.mjs
++++ after/server/dispatch.mjs
+@@ -0,0 +1,64 @@
++import {randomUUID} from 'node:crypto';
++import {QueueClient} from '@vercel/queue';
++import {assertProductionRuntime,QUEUE_REGION} from './runtime-policy.mjs';
++import {operations} from './operations.mjs';
++import {runOnce} from './worker.mjs';
++import {drainEvents} from './amplitude.mjs';
++import {maintainRuntime} from './runtime-maintenance.mjs';
++export const QUEUE_TOPIC='hair-runtime-v1';
++export const RECOVERY_SECONDS=330;
++export const queueClient=new QueueClient({region:QUEUE_REGION});
++export async function nextWork(store,{analytics=true}={}){
++  if(store.client)return store.rpc('runtime_next_work',{p_analytics:analytics});
++  const now=store.clock(),jobs=[...store.jobs.values()].filter(j=>['pending','running'].includes(j.status));
++  const times=jobs.map(j=>j.status==='running'?j.leaseUntil:now);
++  if(analytics)for(const e of operations(store).outbox.values())if(['pending','sending'].includes(e.status))times.push(e.status==='sending'?Math.max(e.nextAt,e.leaseUntil):e.nextAt);
++  if([...store.analyses.values()].some(a=>a.deletedAt||Date.parse(a.expiresAt)<=now))times.push(now);
++  return {delaySeconds:times.length?Math.max(0,Math.ceil((Math.min(...times)-now)/1000)):null,paid:jobs.length>0};
++}
++export function createDispatcher({config,store,send=queueClient.send,sendTimeoutMs=4000,logger=()=>console.error('Runtime wake deferred; durable work will be reconciled.')}={}){
++  const eligible=()=>assertProductionRuntime(config.env);
++  async function wake({delaySeconds=0,type='work',idempotencyKey=randomUUID()}={}){
++    eligible();
++    let timer;
++    try{return await Promise.race([send(QUEUE_TOPIC,{version:1,type},{region:QUEUE_REGION,delaySeconds:Math.min(86400,Math.max(0,Math.ceil(delaySeconds))),retentionSeconds:604800,idempotencyKey}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Queue wake timed out.')),sendTimeoutMs);})]);}finally{clearTimeout(timer);}
++  }
++  const schedule=(delaySeconds,type='work')=>wake({delaySeconds,type,idempotencyKey:delaySeconds<30?randomUUID():`${type}-${Math.ceil((store.clock()+delaySeconds*1000)/30000)}`});
++  async function recoverCommitted(){
++    eligible();
++    const key=randomUUID();
++    for(const delaySeconds of [0,30])try{await wake({delaySeconds,idempotencyKey:key});return true;}catch{}
++    logger();return false;
++  }
++  async function lease(){
++    const token=randomUUID();
++    if(store.client)return await store.rpc('runtime_acquire',{p_token:token})?token:null;
++    if(store.runtimeLease&&store.runtimeLease.until>store.clock())return null;
++    store.runtimeLease={token,until:store.clock()+310000};return token;
++  }
++  async function release(token){
++    if(store.client)await store.rpc('runtime_release',{p_token:token});
++    else if(store.runtimeLease?.token===token)store.runtimeLease=null;
++  }
++  async function callback(message,{providers,drain=drainEvents,maintain=maintainRuntime,work=runOnce}={}){
++    eligible();
++    if(message?.version!==1||!['work','recovery','maintenance'].includes(message.type))throw new Error('Unsupported runtime wake.');
++    const state=await nextWork(store,{analytics:!!config.env.AMPLITUDE_API_KEY});
++    if(state.delaySeconds===null)return;
++    if(state.delaySeconds>0){await schedule(state.delaySeconds);return;}
++    const token=await lease();
++    if(!token){await schedule(RECOVERY_SECONDS,'recovery');return;}
++    try{
++      // Durable safety wake exists BEFORE any paid call or maintenance. A send
++      // failure throws so queue redelivery recovers without making a paid call.
++      await schedule(RECOVERY_SECONDS,'recovery');
++      const context={store,config,providers};
++      await drain(context);
++      await work(context); // At most one job; original lease + request ledger own retries.
++      await maintain(store);
++      const next=await nextWork(store,{analytics:!!config.env.AMPLITUDE_API_KEY});
++      if(next.delaySeconds!==null)await schedule(Math.max(1,next.delaySeconds));
++    }finally{await release(token);}
++  }
++  return {wake,recoverCommitted,callback};
++}
+--- before/server/telemetry.mjs
++++ after/server/telemetry.mjs
+@@ -13,8 +13,8 @@
+ const retrySafeRejection=error=>['rate_limited','provider_auth'].includes(safeProviderError(error));
+ /** Each invocation corresponds to exactly one HTTP request. No ledger write can retry it. */
+ export function requestMeter({store,config,analysis,job,onResponse=()=>{}}){const ops=operations(store);return async function request({provider,model,kind},call){const now=()=>new Date(store.clock()).toISOString(),row={id:randomUUID(),provider,model,kind,analysisId:analysis?.id||null,userId:analysis?.userId||null,jobId:job?.id||null,responseReceived:false,retrySafe:false,startedAt:now(),endedAt:null,status:'pending',error:null,latencyMs:null,imagesReturned:null,usage:null,estimatedUsd:null,pricing:pricingFor(provider,model,config.env.GOOGLE_CLOUD_LOCATION||'global'),demo:!!config.demo};await ops.beginRequest(row);let settlementFailed=false;const settle=async()=>{try{await ops.settleRequest(row);}catch{settlementFailed=true;}};try{const result=await call(async (usage,details={})=>{onResponse();row.responseReceived=true;row.imagesReturned=Number.isSafeInteger(details.imagesReturned)&&details.imagesReturned>=0?details.imagesReturned:null;row.usage=cleanUsage(provider,usage);row.estimatedUsd=estimateUsd(row.pricing,row.usage);row.status='response_received';row.endedAt=now();row.latencyMs=store.clock()-Date.parse(row.startedAt);await settle();});row.status='succeeded';row.endedAt=now();row.latencyMs=store.clock()-Date.parse(row.startedAt);await settle();return result;}catch(error){row.retrySafe=!row.responseReceived&&retrySafeRejection(error);row.status=!row.responseReceived&&!row.retrySafe?'ambiguous':'failed';row.error=safeProviderError(error);row.endedAt=now();row.latencyMs=store.clock()-Date.parse(row.startedAt);await settle();if(settlementFailed||!row.retrySafe)error.noPaidRetry=true;throw error;}};}
+ export function safeAcquisition(input){if(!input||typeof input!=='object'||Array.isArray(input))return {};const out={};for(const key of ['utm_source','utm_medium','utm_campaign'])if(typeof input[key]==='string'&&/^[a-zA-Z0-9._-]{1,64}$/.test(input[key]))out[key]=input[key];if(typeof input.referrer_host==='string'&&input.referrer_host.length<=253&&/^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/.test(input.referrer_host))out.referrer_host=input.referrer_host.toLowerCase();return out;}
+-export function analyticsEnvironment(config){return config.demo?'demo':config.env.NODE_ENV==='production'?'production':'development';}
++export function analyticsEnvironment(config){return config.demo?'demo':config.env.SERVICE_ENVIRONMENT|| (config.env.NODE_ENV==='production'?'production':'development');}
+ export async function emitEvent({store,config,identity},{name,eventId=randomUUID(),properties={}}){if(!EVENT_NAMES.has(name))return;const hmac=(prefix,id)=>createHmac('sha256',config.ipSecret).update(`${prefix}:${id}`).digest('hex');const environment=analyticsEnvironment(config),event={event_type:name,insert_id:eventId,time:store.clock(),device_id:hmac('device',identity.guestHash),...(identity.userId?{user_id:hmac('user',identity.userId)}:{}),event_properties:{environment},library:'hair-server/1'};const delivery=!config.demo&&!!config.env.AMPLITUDE_API_KEY?'pending':'local';await operations(store).enqueue(event,hmac('session',identity.guestHash),safeAcquisition(properties),delivery);}
+ export async function productEvent(context,event){try{await emitEvent(context,event);}catch{/* Analytics never turns a successful product operation into a retry. */}}
+ export function stableEventId(name,key){const hex=createHmac('sha256','hair-event-id-v1').update(`${name}:${key}`).digest('hex');return `${hex.slice(0,8)}-${hex.slice(8,12)}-5${hex.slice(13,16)}-a${hex.slice(17,20)}-${hex.slice(20,32)}`;}
+--- before/server/vertex-auth.mjs
++++ after/server/vertex-auth.mjs
+@@ -1,4 +1,24 @@
+-import {GoogleAuth,Impersonated} from 'google-auth-library';
++import {GoogleAuth,Impersonated,ExternalAccountClient} from 'google-auth-library';
++import {getVercelOidcToken} from '@vercel/oidc';
++import {isVercel,assertProductionRuntime} from './runtime-policy.mjs';
+ const SCOPE='https://www.googleapis.com/auth/cloud-platform';
+ export function validateVertexTarget(env){const target=env.VERTEX_SERVICE_ACCOUNT;if(!target)return null;const project=env.GOOGLE_CLOUD_PROJECT;if(typeof project!=='string'||!/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/.test(project)||typeof target!=='string'||!target.endsWith(`@${project}.iam.gserviceaccount.com`)||!/^[-a-z0-9]{6,30}@[-a-z0-9]+\.iam\.gserviceaccount\.com$/.test(target))throw new Error('VERTEX_SERVICE_ACCOUNT must be a service account in GOOGLE_CLOUD_PROJECT.');return target;}
+-export async function vertexAuthOptions(env,{GoogleAuthClass=GoogleAuth,ImpersonatedClass=Impersonated}={}){const target=validateVertexTarget(env);if(!target)return {};const sourceClient=await new GoogleAuthClass({scopes:[SCOPE]}).getClient();return {authClient:new ImpersonatedClass({sourceClient,targetPrincipal:target,targetScopes:[SCOPE],lifetime:1800})};}
++export function workloadIdentity(env){
++  assertProductionRuntime(env);
++  const target=validateVertexTarget(env);
++  if(env.GOOGLE_CLOUD_PROJECT!=='gen-lang-client-0311522474'||target!=='hair-loss-vertex@gen-lang-client-0311522474.iam.gserviceaccount.com')throw new Error('Vercel Vertex identity must use the assigned project and dedicated service account.');
++  if(!/^\d{6,20}$/.test(env.GCP_PROJECT_NUMBER||'')||!['GCP_WORKLOAD_IDENTITY_POOL_ID','GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID'].every(k=>/^[a-z][a-z0-9-]{3,31}$/.test(env[k]||'')))throw new Error('Vercel workload identity configuration is missing or invalid.');
++  const resource=`iam.googleapis.com/projects/${env.GCP_PROJECT_NUMBER}/locations/global/workloadIdentityPools/${env.GCP_WORKLOAD_IDENTITY_POOL_ID}/providers/${env.GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID}`;
++  return {target,resource};
++}
++export async function vertexAuthOptions(env,{GoogleAuthClass=GoogleAuth,ImpersonatedClass=Impersonated,ExternalAccountClientClass=ExternalAccountClient,tokenSupplier=getVercelOidcToken}={}){
++  if(isVercel(env)){
++    const {target,resource}=workloadIdentity(env);
++    const authClient=ExternalAccountClientClass.fromJSON({type:'external_account',audience:`//${resource}`,subject_token_type:'urn:ietf:params:oauth:token-type:jwt',token_url:'https://sts.googleapis.com/v1/token',service_account_impersonation_url:`https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${target}:generateAccessToken`,subject_token_supplier:{getSubjectToken:()=>tokenSupplier({audience:`https://${resource}`})},scopes:[SCOPE]});
++    if(!authClient)throw new Error('Vercel workload identity client could not be created.');
++    return {authClient,projectId:env.GOOGLE_CLOUD_PROJECT};
++  }
++  const target=validateVertexTarget(env);if(!target)return {};
++  const sourceClient=await new GoogleAuthClass({scopes:[SCOPE]}).getClient();
++  return {authClient:new ImpersonatedClass({sourceClient,targetPrincipal:target,targetScopes:[SCOPE],lifetime:1800})};
++}
+--- before/server/store.mjs
++++ after/server/store.mjs
+@@ -28,9 +28,9 @@
+   async cleanup() {let removed=0;for(const [id,a] of this.analyses)if(a.deletedAt||Date.parse(a.expiresAt)<=this.clock()){await this.removeObjects([...this.objects].filter(([,o])=>o.analysisId===id).map(([p])=>p));this.analyses.delete(id);for(const [key,j] of this.jobs)if(j.analysisId===id)this.jobs.delete(key);for(const [key,s] of this.shares)if(s.analysisId===id)this.shares.delete(key);removed++;}for(const [path,o] of this.objects){const a=this.analyses.get(o.analysisId);const active=[...(a?.photos||[]).flatMap(p=>[p.path,p.thumbnailPath]),a?.report?.character?.path];if(Date.parse(o.expiresAt)<=this.clock()||o.createdAt<this.clock()-DAY&&!active.includes(path))this.objects.delete(path);}for(const [h,t] of this.guests)if(t<this.clock()-30*DAY)this.guests.delete(h);for(const key of this.counters.keys())if(key.slice(0,10)<new Date(this.clock()-2*DAY).toISOString().slice(0,10))this.counters.delete(key);return removed; }
+ }
+ function check(result) { if(result.error)throw new AppError('STORE_UNAVAILABLE','저장소 연결을 확인하고 잠시 뒤 다시 시도해주세요.',503);return result.data; }
+ export class SupabaseStore {
+-  constructor(config,{client,clock=()=>Date.now()}={}) {this.clock=clock;this.client=client||createClient(config.env.SUPABASE_URL,config.env.SUPABASE_SECRET_KEY,{auth:{persistSession:false,autoRefreshToken:false}});this.bucket='analysis-private';this.signingKey=config.ipSecret;}
++  constructor(config,{client,clock=()=>Date.now()}={}) {this.clock=clock;this.client=client||createClient(config.env.SUPABASE_URL,config.env.SUPABASE_SECRET_KEY,{auth:{persistSession:false,autoRefreshToken:false},...(config.env.VERCEL==='1'?{global:{fetch:(url,options={})=>fetch(url,{...options,signal:options.signal?AbortSignal.any([options.signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)})}}:{})});this.bucket='analysis-private';this.signingKey=config.ipSecret;}
+   async rpc(name,args) {return check(await this.client.rpc(name,args));}
+   async guest(hash) {check(await this.client.from('guests').upsert({token_hash:hash,last_seen:new Date().toISOString()}));}
+   async get(id) {return check(await this.client.from('analyses').select('document,revision').eq('id',id).maybeSingle())?.document??null;}
+   async insert(a) {check(await this.client.from('analyses').insert({id:a.id,document:{...a,revision:0},revision:0}));}
+--- before/server/app.mjs
++++ after/server/app.mjs
+@@ -5,8 +5,9 @@
+ import path from 'node:path';
+ import {createServerClient,parseCookieHeader,serializeCookieHeader} from '@supabase/ssr';
+ import {AppError,validateAnswers,RULE_VERSION} from './domain.mjs';
+ import {loadConfig,safeNext} from './config.mjs';
++import {clientAddress} from './runtime-policy.mjs';
+ import {MemoryStore,SupabaseStore,DAY,assertOwner} from './store.mjs';
+ import {normalizePhoto} from './images.mjs';
+ import {createProviders} from './providers.mjs';
+ import {finalize,startWorker} from './worker.mjs';
+@@ -17,10 +18,18 @@
+ const hash=value=>createHash('sha256').update(value).digest('hex');
+ const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+ const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ export function authReturnPath(next,result) {const target=new URL(safeNext(next),'https://local.invalid');target.searchParams.set('auth',['success','cancelled'].includes(result)?result:'failed');return `${target.pathname}${target.search}${target.hash}`;}
+-export function createApp({config=loadConfig(),store=config.demo?new MemoryStore():new SupabaseStore(config),providers=createProviders(config),authClientFactory=createServerClient}={}) {
++export function createApp({config=loadConfig(),store=config.demo?new MemoryStore():new SupabaseStore(config),providers=createProviders(config),authClientFactory=createServerClient,wake=null}={}) {
+   const app=express();app.disable('x-powered-by');app.locals.context={store,config,providers};
++  // Await wake before ending mutating responses, even partially committed errors.
++  // Dispatch failure cannot turn a committed product operation into a retry.
++  if(wake)app.use((req,res,next)=>{
++    const end=res.end;let ending=false;
++    res.end=function(...args){if(ending)return this;ending=true;const notify=req.runtimeWake||(!['GET','HEAD','OPTIONS'].includes(req.method)&&(res.statusCode<400||res.statusCode>=500));
++      if(!notify)return end.apply(this,args);
++      Promise.resolve().then(()=>wake()).catch(()=>{}).finally(()=>end.apply(this,args));return this;};next();
++  });
+   const cookieOptions={httpOnly:true,sameSite:'lax',secure:new URL(config.appUrl).protocol==='https:',path:'/',maxAge:30*DAY/1000};
+   const cookie=(res,name,value,options={})=>res.append('Set-Cookie',serializeCookieHeader(name,value,{...cookieOptions,...options}));
+   app.use((req,res,next)=>{res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob: https://*.supabase.co; style-src 'self' 'unsafe-inline'; script-src 'self' https://t1.kakaocdn.net; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://sharer.kakao.com"});if(!['GET','HEAD','OPTIONS'].includes(req.method)&&req.headers.origin!==new URL(config.appUrl).origin)return next(new AppError('ORIGIN_REJECTED','요청 출처를 확인하지 못했어요.',403));if(req.headers['sec-fetch-site']==='cross-site'&&req.path.startsWith('/api/'))return next(new AppError('ORIGIN_REJECTED','요청 출처를 확인하지 못했어요.',403));next();});
+   app.use(express.json({limit:'32kb'}));
+@@ -38,9 +47,9 @@
+     next();
+   });
+   const demoSessions=new Map();
+   const ops=operations(store);
+-  const track=(req,name,key)=>productEvent({store,config,identity:req.identity},{name,eventId:stableEventId(name,key)});
++  const track=(req,name,key)=>{req.runtimeWake=true;return productEvent({store,config,identity:req.identity},{name,eventId:stableEventId(name,key)});};
+   installAdmin(app,{store,config});
+   const own=async req=>{if(!uuid(req.params.id))throw new AppError('NOT_FOUND','결과를 찾을 수 없어요.',404);return assertOwner(await store.get(req.params.id),req.identity,store.clock());};
+   const requireUser=req=>{if(!req.identity.userId)throw new AppError('LOGIN_REQUIRED','로그인 후 확인해주세요.',401);return req.identity.userId;};
+   const decorate=async(a,loggedIn)=>{
+@@ -54,9 +63,9 @@
+   app.get('/api/config',(req,res)=>res.json({kakaoJavaScriptKey:config.kakaoJavaScriptKey,demo:config.demo}));
+   app.get('/api/session',async(req,res)=>{const loginCompleted=!!req.identity.userId&&req.cookieValues.hair_auth_completed==='1';if(req.cookieValues.hair_auth_completed!==undefined)cookie(res,'hair_auth_completed','',{maxAge:0});if(loginCompleted)await track(req,'login_completed',`${req.identity.userId}:${req.identity.guestHash}:${req.cookieValues.hair_auth_completed}`);res.json({authenticated:!!req.identity.userId,...(loginCompleted?{loginCompleted:true}:{})});});
+   app.post('/api/analyses',async(req,res)=>{
+     const c=req.body?.consents;if(!c||c.adult!==true||c.terms!==true||c.roast!==true)throw new AppError('CONSENT_REQUIRED','필수 동의를 확인해주세요.');
+-    const ipKey=createHmac('sha256',config.ipSecret).update(req.ip||'unknown').digest('hex');
++    const ipKey=createHmac('sha256',config.ipSecret).update(clientAddress(req,config.env)).digest('hex');
+     if(!await store.consume([`ip:${ipKey}`],config.ipLimit)||!await store.consume([`owner:${req.identity.userId||req.identity.guestHash}`],config.dailyLimit))throw new AppError('DAILY_LIMIT','오늘은 3회까지 분석할 수 있어요. 내일 다시 만나요.',429);
+     const now=store.clock();const a={id:randomUUID(),guestHash:req.identity.userId?null:req.identity.guestHash,userId:req.identity.userId,createdAt:new Date(now).toISOString(),expiresAt:new Date(now+30*DAY).toISOString(),consents:{adult:true,terms:true,roast:true,at:new Date(now).toISOString()},photos:[],answers:null,answerVersion:0,generation:0,characterAttempt:0,sealed:false,includeCrown:false,status:'collecting',observation:null,report:null,deletedAt:null,demo:config.demo,ruleVersion:RULE_VERSION};await store.insert(a);await track(req,'consent_completed',a.id);await track(req,'analysis_started',a.id);res.status(201).json({id:a.id});
+   });
+   const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:10*1024*1024,files:1,fields:1,parts:3,fieldSize:32}}).single('file');
+--- before/server/config.mjs
++++ after/server/config.mjs
+@@ -1,6 +1,11 @@
+ import {AppError} from './domain.mjs';
++import {isVercel,assertProductionRuntime,canonicalEnvironment} from './runtime-policy.mjs';
++import {workloadIdentity} from './vertex-auth.mjs';
+ export function loadConfig(env=process.env) {
++  env=canonicalEnvironment(env);
++  if(isVercel(env)){assertProductionRuntime(env);workloadIdentity(env);}
++  if(env.SERVICE_ENVIRONMENT&&!['production','integration','development','preview'].includes(env.SERVICE_ENVIRONMENT))throw new Error('Invalid SERVICE_ENVIRONMENT.');
+   const demo=env.DEMO_MODE==='true';
+   if(demo&&env.NODE_ENV==='production') throw new Error('DEMO_MODE is forbidden in production.');
+   const required=['APP_URL','SUPABASE_URL','SUPABASE_PUBLISHABLE_KEY','SUPABASE_SECRET_KEY','GOOGLE_CLOUD_PROJECT','GOOGLE_CLOUD_LOCATION','VERTEX_MODEL','OPENAI_API_KEY','IP_HASH_SECRET'];
+   if(!demo) { const missing=required.filter(k=>!env[k]); if(missing.length) throw new Error(`Server setup required: set ${missing.join(', ')} in .env. Use npm run dev:demo for local fixture data.`); }
+--- before/public/photo-upload.mjs
++++ after/public/photo-upload.mjs
+@@ -0,0 +1,27 @@
++export const SOURCE_LIMIT=10*1024*1024,UPLOAD_LIMIT=750000,LONG_EDGE=1600;
++const unsupported=()=>new Error('이 사진 형식을 읽지 못했어요. JPEG 또는 PNG로 바꿔 다시 올려주세요.');
++const stale=()=>Object.assign(new Error('사진 선택이 변경됐어요.'),{name:'AbortError'});
++export async function preparePhoto(file,{decode=(source)=>createImageBitmap(source,{imageOrientation:'from-image'}),canvasFactory=()=>document.createElement('canvas'),isCurrent=()=>true}={}){
++  if(!file||file.size===0)throw new Error('비어 있는 사진은 사용할 수 없어요.');
++  if(file.size>SOURCE_LIMIT)throw new Error('사진은 한 장당 10MB 이하로 올려주세요.');
++  if(!['image/jpeg','image/png','image/webp'].includes(file.type))throw unsupported();
++  let bitmap,canvas;
++  try{
++    try{bitmap=await decode(file);}catch{throw unsupported();}
++    if(!isCurrent())throw stale();
++    if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>40_000_000)throw new Error('사진 해상도가 너무 커요. 크기를 줄여 다시 올려주세요.');
++    canvas=canvasFactory();const context=canvas.getContext('2d');if(!context)throw unsupported();
++    // Each candidate is encoded directly from the original decoded pixels.
++    // At most three candidates, with bounded quality and proportional no-crop size.
++    for(const [edge,quality] of [[1600,.86],[1600,.72],[1280,.72]]){
++      const scale=Math.min(1,edge/Math.max(bitmap.width,bitmap.height));
++      canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
++      context.drawImage(bitmap,0,0,canvas.width,canvas.height);
++      const blob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(unsupported()),'image/webp',quality));
++      if(!isCurrent())throw stale();
++      if(blob.type!=='image/webp')throw unsupported();
++      if(blob.size>0&&blob.size<=UPLOAD_LIMIT)return blob;
++    }
++    throw new Error('업로드할 사진 크기를 줄이지 못했어요. 조금 작은 JPEG 또는 PNG 사진으로 다시 시도해주세요.');
++  }finally{bitmap?.close();if(canvas){canvas.width=0;canvas.height=0;}}
++}
+--- before/public/app.js
++++ after/public/app.js
+@@ -28,9 +28,9 @@
+ 
+   const state = {
+     config: { demo: false, kakaoJavaScriptKey: '' }, authenticated: false,
+     route: 'landing', analysisId: null, analysisStatus: null, consents: {},
+-    capturePart: 'hairline', previewFile: null, previewUrl: null, uploading: false,
++    capturePart: 'hairline', selectionVersion: 0, previewFile: null, previewUrl: null, uploading: false,
+     uploaded: new Set(), includeCrown: false, answers: {}, editingQuestion: null,
+     pendingReusedAnswers: null, currentEnvelope: null, records: [], recordsScroll: 0,
+     pollTimer: null, mediaTimer: null, carouselTimer: null, carouselIndex: 0,
+     shareSnapshot: null, sharePromise: null, shareFromLogin: false,
+@@ -97,8 +97,9 @@
+     resultMotion?.stop();
+   }
+ 
+   function releasePreview() {
++    state.selectionVersion++;
+     if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
+     state.previewUrl = null; state.previewFile = null;
+   }
+ 
+@@ -160,19 +161,24 @@
+       renderCapture('hairline');
+     } catch (error) { showToast(error.message); }
+   }
+ 
+-  function onFile(file) {
+-    if (!file) return;
+-    if (file.size > 10 * 1024 * 1024) return showToast('사진은 한 장당 10MB 이하로 올려주세요.');
+-    if (file.size === 0) return showToast('비어 있는 사진은 사용할 수 없어요.');
+-    releasePreview(); state.previewFile = file; state.previewUrl = URL.createObjectURL(file); renderPreview();
++  async function onFile(file) {
++    if (!file || state.uploading) return;
++    releasePreview();
++    const selectionVersion = state.selectionVersion;
++    try {
++      const {preparePhoto} = await import('./photo-upload.mjs');
++      const prepared = await preparePhoto(file, {isCurrent: () => state.selectionVersion === selectionVersion});
++      if (state.selectionVersion !== selectionVersion) return;
++      state.previewFile = prepared; state.previewUrl = URL.createObjectURL(prepared); renderPreview();
++    } catch (error) { if (state.selectionVersion === selectionVersion && error.name !== 'AbortError') showToast(error.message); }
+   }
+ 
+   async function uploadPhoto() {
+     if (!state.previewFile || !state.analysisId || state.uploading) return;
+     state.uploading = true; renderPreview();
+-    const form = new FormData(); form.append('part', state.capturePart); form.append('file', state.previewFile, state.previewFile.name || `${state.capturePart}.jpg`);
++    const form = new FormData(); form.append('part', state.capturePart); form.append('file', state.previewFile, state.previewFile.name || `${state.capturePart}.webp`);
+     try {
+       await api(`/api/analyses/${state.analysisId}/photos`, { method:'POST', body:form });
+       const part = state.capturePart; state.uploaded.add(part);
+       releasePreview(); state.uploading = false;
+--- before/tests/vercel/runtime.test.mjs
++++ after/tests/vercel/runtime.test.mjs
+@@ -0,0 +1,28 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {randomUUID} from 'node:crypto';
++import {MemoryStore,DAY} from '../../server/store.mjs';
++import {createDispatcher,nextWork,RECOVERY_SECONDS} from '../../server/dispatch.mjs';
++import {emitEvent,analyticsEnvironment} from '../../server/telemetry.mjs';
++import {operations} from '../../server/operations.mjs';
++import {cronHandler} from '../../server/vercel-runtime.mjs';
++import {vertexAuthOptions} from '../../server/vertex-auth.mjs';
++import {canonicalEnvironment,clientAddress} from '../../server/runtime-policy.mjs';
++import {loadConfig} from '../../server/config.mjs';
++const env={VERCEL:'1',VERCEL_ENV:'production',NODE_ENV:'production',GOOGLE_CLOUD_PROJECT:'gen-lang-client-0311522474',VERTEX_SERVICE_ACCOUNT:'hair-loss-vertex@gen-lang-client-0311522474.iam.gserviceaccount.com',GCP_PROJECT_NUMBER:'919163272964',GCP_WORKLOAD_IDENTITY_POOL_ID:'hair-loss-vercel',GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID:'vercel-production'};
++function fixture(){let now=Date.now();const store=new MemoryStore({clock:()=>now}),config={env:{...env},demo:false,ipSecret:'test',maxJobs:100};const sends=[];const dispatcher=createDispatcher({config,store,send:async(...args)=>{sends.push(args);return {messageId:'fake'};},logger:()=>{}});return {store,config,sends,dispatcher,advance:n=>now+=n};}
++async function analysis(s){const id=randomUUID();await s.store.insert({id,photos:[],generation:1,answerVersion:0,characterAttempt:0,expiresAt:new Date(s.store.clock()+DAY).toISOString(),deletedAt:null,observation:null,status:'analyzing'});await s.store.modify(id,(a,jobs)=>jobs.push({kind:'analysis',version:'1'}));return id;}
++test('bounded callback processes one job and schedules character continuation; completed duplicates stop',async()=>{const s=fixture(),id=await analysis(s);let paid=0;const providers={model:'test',observe:async(_photos,ctx)=>ctx.request({provider:'vertex',model:'test',kind:'observation'},async received=>{paid++;await received({});return {hairline:{valid:true,R:1,F:1},crown:null,atypical:false};})};await s.dispatcher.callback({version:1,type:'work'},{providers});assert.equal(paid,1);assert.equal((await s.store.get(id)).status,'awaiting_answers');assert.equal(s.sends[0][2].delaySeconds,RECOVERY_SECONDS);await s.dispatcher.callback({version:1,type:'recovery'},{providers});assert.equal(paid,1);assert.equal(s.sends.length,1);});
++test('recovery pre-send failure prevents paid work and preserves pending job',async()=>{const s=fixture();await analysis(s);let work=0;const dispatcher=createDispatcher({config:s.config,store:s.store,send:async()=>{throw new Error('offline');}});await assert.rejects(dispatcher.callback({version:1,type:'work'},{work:async()=>work++}));assert.equal(work,0);assert.equal([...s.store.jobs.values()][0].attempts,0);assert.equal(s.store.runtimeLease,null);});
++test('committed wake failure is bounded and recoverable without repeating mutation',async()=>{const s=fixture(),id=await analysis(s);let calls=0;const broken=createDispatcher({config:s.config,store:s.store,send:async()=>{calls++;throw new Error('offline');},logger:()=>{}});assert.equal(await broken.recoverCommitted(),false);assert.equal(calls,2);assert.ok(await s.store.get(id));assert.equal((await nextWork(s.store)).delaySeconds,0);await s.dispatcher.recoverCommitted();assert.equal(s.sends.length,1);});
++test('timeout after uncertain queue acceptance is bounded',async()=>{const s=fixture();const d=createDispatcher({config:s.config,store:s.store,send:()=>new Promise(()=>{}),sendTimeoutMs:5,logger:()=>{}});assert.equal(await d.recoverCommitted(),false);});
++test('outbox only drains and delayed backoff stops at attempts cap',async()=>{const s=fixture();s.config.env.AMPLITUDE_API_KEY='fake';await emitEvent({store:s.store,config:s.config,identity:{guestHash:'fixture'}},{name:'landing_view'});let ingests=0;const {drainEvents}=await import('../../server/amplitude.mjs');const drain=context=>drainEvents({...context,fetchImpl:async()=>{ingests++;return {ok:false,status:503};}});for(let i=0;i<5;i++){await s.dispatcher.callback({version:1,type:'work'},{drain});if(i<4){const state=await nextWork(s.store);assert.ok(state.delaySeconds>0);s.advance(state.delaySeconds*1000);}}assert.equal(ingests,5);assert.equal((await nextWork(s.store)).delaySeconds,null);const before=s.sends.length;await s.dispatcher.callback({version:1,type:'recovery'},{drain});assert.equal(s.sends.length,before);assert.ok(s.sends.every(([,payload,options])=>options.region==='icn1'&&Object.keys(payload).join(',')==='version,type'));});
++test('future work gets only one delayed wake and no early worker attempt',async()=>{const s=fixture();await analysis(s);await s.store.claim();let calls=0;await s.dispatcher.callback({version:1,type:'work'},{work:async()=>calls++});assert.equal(calls,0);assert.equal(s.sends.length,1);assert.equal(s.sends[0][2].delaySeconds,240);});
++test('expired ambiguous lease never sends a second paid request',async()=>{const s=fixture(),id=await analysis(s),job=await s.store.claim();await operations(s.store).beginRequest({id:randomUUID(),analysisId:id,jobId:job.id,status:'pending'});s.advance(241000);let calls=0;await s.dispatcher.callback({version:1,type:'recovery'},{providers:{observe:async()=>calls++}});assert.equal(calls,0);assert.equal((await s.store.get(id)).status,'failed');});
++test('concurrent callbacks defer without consuming a job retry, stale token cannot release successor',async()=>{const s=fixture();await analysis(s);s.store.runtimeLease={token:'other',until:s.store.clock()+310000};let calls=0;await s.dispatcher.callback({version:1,type:'work'},{work:async()=>calls++});assert.equal(calls,0);assert.equal([...s.store.jobs.values()][0].attempts,0);assert.equal(s.store.runtimeLease.token,'other');assert.equal(s.sends[0][2].delaySeconds,330);});
++test('deletion-only work cleans physical objects and stops',async()=>{const s=fixture(),id=await analysis(s);await s.store.putObject(id,`${id}/photo`,Buffer.from('x'),new Date(s.store.clock()+DAY).toISOString());await s.store.modify(id,a=>{a.deletedAt=new Date(s.store.clock()).toISOString();});await s.dispatcher.callback({version:1,type:'work'});assert.equal(s.store.objects.size,0);assert.equal(await s.store.get(id),null);assert.equal((await nextWork(s.store)).delaySeconds,null);});
++test('preview and development queue operations fail closed',async()=>{for(const VERCEL_ENV of ['preview','development',undefined]){const s=fixture();s.config.env.VERCEL_ENV=VERCEL_ENV;await assert.rejects(s.dispatcher.recoverCommitted());await assert.rejects(s.dispatcher.callback({version:1,type:'work'}));assert.equal(s.sends.length,0);assert.throws(()=>loadConfig(s.config.env));}});
++test('cron validates method, server secret and runtime before accessing a store',async()=>{let calls=0;const e={...env,CRON_SECRET:'s'.repeat(32)};const handler=cronHandler({env:e,runtimeFactory:()=>({dispatcher:{wake:async()=>calls++}})});for(const [method,authorization,status] of [['GET',undefined,401],['POST',`Bearer ${e.CRON_SECRET}`,405],['GET','Bearer wrong',401],['GET',`Bearer ${e.CRON_SECRET}`,202]]){const res={setHeader(){},end(){}};await handler({method,headers:{authorization}},res);assert.equal(res.statusCode,status);}assert.equal(calls,1);const res={setHeader(){},end(){}};await cronHandler({env:{...e,CRON_SECRET:''}})({method:'GET',headers:{authorization:`Bearer ${e.CRON_SECRET}`}},res);assert.equal(res.statusCode,401);});
++test('WIF uses fixed endpoints and custom audience; supplier failure never accesses ADC',async()=>{let options,adc=0;class ADC{constructor(){adc++;}}const result=await vertexAuthOptions(env,{GoogleAuthClass:ADC,ExternalAccountClientClass:{fromJSON:o=>(options=o,{safe:true})},tokenSupplier:async o=>{assert.equal(o.audience,`https:${options.audience}`);return 'fake';}});assert.equal(result.authClient.safe,true);assert.equal(await options.subject_token_supplier.getSubjectToken(),'fake');assert.equal(options.token_url,'https://sts.googleapis.com/v1/token');assert.equal(adc,0);for(const changes of [{GCP_PROJECT_NUMBER:''},{GCP_PROJECT_NUMBER:'1/evil'},{GCP_WORKLOAD_IDENTITY_POOL_ID:'../../evil'},{VERTEX_SERVICE_ACCOUNT:''},{GOOGLE_CLOUD_PROJECT:'another-project'},{VERCEL_ENV:'preview'}])await assert.rejects(vertexAuthOptions({...env,...changes},{GoogleAuthClass:ADC}));assert.equal(adc,0);const actual=await vertexAuthOptions(env,{tokenSupplier:async()=>{throw new Error('no token');}});await assert.rejects(actual.authClient.getAccessToken(),/no token/);assert.equal(adc,0);});
++test('server metrics override cannot be spoofed through event properties',async()=>{const s=fixture();s.config.env.SERVICE_ENVIRONMENT='integration';await emitEvent({store:s.store,config:s.config,identity:{guestHash:'fixture'}},{name:'landing_view',properties:{environment:'production'}});assert.equal(analyticsEnvironment(s.config),'integration');assert.equal([...operations(s.store).outbox.values()][0].payload.event_properties.environment,'integration');assert.equal(canonicalEnvironment({...env,VERCEL_PROJECT_PRODUCTION_URL:'hair.vercel.app'}).APP_URL,'https://hair.vercel.app');assert.equal(canonicalEnvironment({...env,VERCEL_ENV:'preview',VERCEL_PROJECT_PRODUCTION_URL:'hair.vercel.app'}).APP_URL,undefined);assert.equal(canonicalEnvironment({...env,VERCEL_PROJECT_PRODUCTION_URL:'evil.test/path'}).APP_URL,undefined);});
++test('client IP trusts only overwritten platform header in Vercel, never local spoof',()=>{const req={ip:'127.0.0.1',headers:{'x-forwarded-for':'1.2.3.4','x-vercel-forwarded-for':'203.0.113.1'}};assert.equal(clientAddress(req,{}),'127.0.0.1');assert.equal(clientAddress(req,env),'203.0.113.1');req.headers['x-vercel-forwarded-for']='1.2.3.4, 5.6.7.8';assert.equal(clientAddress(req,env),'unknown');});
+--- before/tests/vercel/upload.test.mjs
++++ after/tests/vercel/upload.test.mjs
+@@ -0,0 +1,10 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import sharp from 'sharp';
++import {preparePhoto,SOURCE_LIMIT,UPLOAD_LIMIT} from '../../public/photo-upload.mjs';
++import {normalizePhoto} from '../../server/images.mjs';
++function canvasHarness({sizes=[123],type='image/webp',fail=false}={}){const calls=[],canvas={width:0,height:0,getContext:()=>({drawImage:(...args)=>calls.push(args)}),toBlob(fn,_type,quality){calls.push({quality});fn(fail?null:new Blob([new Uint8Array(sizes.shift()??123)],{type}));}};return {calls,canvas,canvasFactory:()=>canvas};}
++test('source at10MB is decoded, oriented and resized without crop to a valid server upload',async()=>{const jpeg=await sharp({create:{width:2200,height:1400,channels:3,background:'teal'}}).jpeg().withMetadata({orientation:6}).toBuffer();const bytes=Buffer.concat([jpeg,Buffer.alloc(SOURCE_LIMIT-jpeg.length)]),source=new Blob([bytes],{type:'image/jpeg'});let closed=false,bitmap;const canvas={width:0,height:0,getContext:()=>({drawImage:(b,x,y,w,h)=>{assert.equal(b,bitmap);assert.equal(x,0);assert.equal(y,0);assert.equal(w/h,Math.round(1400*1600/2200)/1600);}}),toBlob(fn,type,q){sharp(bytes).rotate().resize(this.width,this.height,{fit:'fill'}).webp({quality:Math.round(q*100)}).toBuffer().then(b=>fn(new Blob([b],{type})));}};const compressed=await preparePhoto(source,{decode:async()=>bitmap={width:1400,height:2200,close(){closed=true;}},canvasFactory:()=>canvas});assert.ok(compressed.size<=UPLOAD_LIMIT);const normalized=await normalizePhoto(Buffer.from(await compressed.arrayBuffer()),compressed.type);assert.equal(normalized.height,1600);assert.ok(normalized.width<normalized.height);assert.ok(closed);assert.equal(canvas.width,0);const form=new FormData();form.append('part','hairline');form.append('file',compressed,'hairline.webp');const request=new Request('https://local.test',{method:'POST',body:form});assert.ok((await request.arrayBuffer()).byteLength<4_500_000);});
++test('bounded compression encodes from same source with quality floor and releases resources',async()=>{const h=canvasHarness({sizes:[900000,800000,700000]}),bitmap={width:3000,height:2000,close(){this.closed=true;}};await preparePhoto(new Blob(['x'],{type:'image/png'}),{...h,decode:async()=>bitmap});assert.equal(h.calls.filter(v=>Array.isArray(v)).length,3);assert.ok(h.calls.filter(v=>Array.isArray(v)).every(v=>v[0]===bitmap));assert.deepEqual(h.calls.filter(v=>v.quality).map(v=>v.quality),[.86,.72,.72]);assert.ok(bitmap.closed);assert.equal(h.canvas.height,0);});
++test('stale selection during decode or encode is discarded and bitmap closed',async()=>{for(const during of ['decode','encode']){let current=true,closed=0;const h=canvasHarness();if(during==='encode')h.canvas.toBlob=fn=>{current=false;fn(new Blob(['x'],{type:'image/webp'}));};await assert.rejects(preparePhoto(new Blob(['x'],{type:'image/jpeg'}),{...h,decode:async()=>{if(during==='decode')current=false;return {width:100,height:100,close(){closed++;}};},isCurrent:()=>current}),{name:'AbortError'});assert.equal(closed,1);}});
++test('unsupported, invalid, too large, empty and encoder errors remain actionable',async()=>{for(const file of [new Blob(['x'],{type:'image/heic'}),new Blob([],{type:'image/png'}),new Blob([new Uint8Array(SOURCE_LIMIT+1)],{type:'image/jpeg'})])await assert.rejects(preparePhoto(file));await assert.rejects(preparePhoto(new Blob(['x'],{type:'image/png'}),{decode:async()=>{throw new Error('bad');}}),/JPEG.*PNG/);for(const options of [{fail:true},{type:'image/png'},{sizes:[900000,900000,900000]}]){let closed=false;await assert.rejects(preparePhoto(new Blob(['x'],{type:'image/png'}),{...canvasHarness(options),decode:async()=>({width:100,height:100,close(){closed=true;}})}));assert.ok(closed);}});
+--- before/tests/vercel/database-check.sql
++++ after/tests/vercel/database-check.sql
+@@ -0,0 +1,30 @@
++-- Repo-owned local hair_sql_verify only. Every fixture is rolled back.
++begin;
++set local role service_role;
++do $$ declare state jsonb; first uuid:=gen_random_uuid(); second uuid:=gen_random_uuid(); n integer;begin
++ if has_table_privilege('anon','public.runtime_semaphore','select') or has_function_privilege('authenticated','public.runtime_acquire(uuid)','execute') or has_function_privilege('anon','public.runtime_next_work(boolean)','execute') then raise exception 'runtime privilege leak';end if;
++ if not public.runtime_acquire(first) or public.runtime_acquire(second) then raise exception 'concurrent semaphore acquired';end if;
++ update public.runtime_semaphore set lease_until=now()-interval '1 second';
++ if not public.runtime_acquire(second) then raise exception 'expired semaphore not reclaimed';end if;
++ perform public.runtime_release(first);
++ if not exists(select 1 from public.runtime_semaphore where token=second) then raise exception 'stale release unlocked successor';end if;
++ perform public.runtime_release(second);
++ state:=public.runtime_next_work(true);if state->>'delaySeconds' is not null then raise exception 'empty work spins %',state;end if;
++ insert into public.analytics_outbox(id,payload,status,next_at) values(gen_random_uuid(),'{}','pending',now()+interval '20 seconds');
++ state:=public.runtime_next_work(true);if (state->>'delaySeconds')::integer<>20 or (state->>'paid')::boolean then raise exception 'outbox backoff not respected %',state;end if;
++ state:=public.runtime_next_work(false);if state->>'delaySeconds' is not null then raise exception 'disabled analytics spins';end if;
++ delete from public.analytics_outbox;
++ insert into public.storage_transfers(path,analysis_id,expires_at,state,cleanup_requested,checked_at) values('fixture/pending',gen_random_uuid(),now()+interval '1 day','pending',true,now());
++ state:=public.runtime_next_work(true);if (state->>'delaySeconds')::integer<>3600 then raise exception 'tombstone retry missing %',state;end if;
++ if exists(select 1 from public.runtime_due_transfers()) then raise exception 'tombstone spins early';end if;
++ update public.storage_transfers set checked_at=now()-interval '2 hours';
++ select count(*) into n from public.runtime_due_transfers();if n<>1 then raise exception 'tombstone not reconciled';end if;
++ delete from public.storage_transfers;
++ insert into public.events(event_id,name,created_at) select gen_random_uuid(),'landing_view',now()-interval '31 days' from generate_series(1,205);
++ perform public.runtime_prune();select count(*) into n from public.events;if n<>105 then raise exception 'prune batch unbounded %',n;end if;
++ state:=public.runtime_next_work(true);if (state->>'delaySeconds')::integer<>0 then raise exception 'prune continuation absent';end if;
++ perform public.runtime_prune();perform public.runtime_prune();
++ state:=public.runtime_next_work(true);if state->>'delaySeconds' is not null then raise exception 'prune does not stop %',state;end if;
++ raise notice 'runtime SQL privileges, exclusive CAS lease, future/outbox/tombstone wakes and bounded prune passed';
++end $$;
++rollback;
+--- before/tests/vercel/http.test.mjs
++++ after/tests/vercel/http.test.mjs
+@@ -0,0 +1,7 @@
++import test from 'node:test';import assert from 'node:assert/strict';import sharp from 'sharp';
++import {createApp} from '../../server/app.mjs';import {loadConfig} from '../../server/config.mjs';import {MemoryStore} from '../../server/store.mjs';import {createProviders} from '../../server/providers.mjs';import {createDispatcher} from '../../server/dispatch.mjs';import {operations} from '../../server/operations.mjs';
++const answers={age:24,change:'hairline',symptoms:'none',father:'yes',fatherAge:'30s',maternal:'none',relatives:'unknown',care:'none'};
++async function setup(t){const config=loadConfig({DEMO_MODE:'true',DAILY_ANALYSIS_LIMIT:'100',DAILY_IP_ANALYSIS_LIMIT:'100'}),store=new MemoryStore(),providers=createProviders(config);let wakes=0;const app=createApp({config,store,providers,wake:async()=>{wakes++;throw new Error('send unavailable');}});const server=app.listen(0);await new Promise(r=>server.once('listening',r));t.after(()=>new Promise(r=>server.close(r)));const cookies=new Map();async function call(path,method='GET',body){const headers={Origin:config.appUrl,Cookie:[...cookies].map(([k,v])=>`${k}=${v}`).join(';')};if(body&&!(body instanceof FormData))headers['Content-Type']='application/json';const res=await fetch(`http://127.0.0.1:${server.address().port}${path}`,{method,headers,body:body instanceof FormData?body:body?JSON.stringify(body):undefined,redirect:'manual'});for(const v of res.headers.getSetCookie()){const [kv]=v.split(';');const i=kv.indexOf('=');cookies.set(kv.slice(0,i),kv.slice(i+1));}return res;}
++return {config,store,providers,call,wakes:()=>wakes};}
++test('HTTP mutations preserve committed responses and wake both photo/answer arrival orders',async t=>{for(const firstAnswers of [true,false]){const s=await setup(t),{id}=await (await s.call('/api/analyses','POST',{consents:{adult:true,terms:true,roast:true}})).json();const base=`/api/analyses/${id}`;if(firstAnswers)assert.equal((await s.call(`${base}/answers`,'PUT',{answers})).status,200);const form=new FormData();form.append('part','hairline');form.append('file',new Blob([await sharp({create:{width:200,height:300,channels:3,background:'teal'}}).jpeg().toBuffer()],{type:'image/jpeg'}),'photo.jpg');assert.equal((await s.call(`${base}/photos`,'POST',form)).status,201);const before=s.wakes();assert.equal((await s.call(`${base}/seal`,'POST',{includeCrown:false})).status,200);assert.equal(s.wakes(),before+1);assert.equal([...s.store.jobs.values()][0].status,'pending');const sends=[];const dispatcher=createDispatcher({store:s.store,config:{...s.config,demo:false,env:{VERCEL:'1',VERCEL_ENV:'production'}},send:async(...args)=>sends.push(args)});const observe=s.providers.observe;s.providers.observe=async(photos,context)=>{for(const photo of photos)assert.deepEqual(photo.bytes,await s.store.readObject(photo.path),'analyzed bytes must be the stored normalized bytes');return observe(photos,context);};await dispatcher.callback({version:1,type:'work'},{providers:s.providers});if(firstAnswers)assert.ok(sends.some(([,payload,options])=>payload.type==='work'&&options.delaySeconds===1),'analysis completion must wake character promptly');if(!firstAnswers){assert.equal((await s.store.get(id)).status,'awaiting_answers');const count=s.wakes();await s.call(`${base}/answers`,'PUT',{answers});assert.equal(s.wakes(),count+1);}assert.equal((await s.store.get(id)).status,'ready');assert.ok([...s.store.jobs.values()].some(j=>j.kind==='character'&&j.status==='pending'));await dispatcher.callback({version:1,type:'work'},{providers:s.providers});assert.equal((await s.store.get(id)).report.character.status,'ready');assert.equal([...operations(s.store).requests.values()].length,0,'demo provider never makes a paid request');await s.call('/auth/kakao');await s.store.modify(id,a=>{a.report.character.status='failed';});const retryWakes=s.wakes();assert.equal((await s.call(`${base}/character/retry`,'POST',{})).status,202);assert.equal(s.wakes(),retryWakes+1);const count=s.wakes();assert.equal((await s.call(base,'DELETE')).status,204);assert.equal(s.wakes(),count+1);await dispatcher.callback({version:1,type:'work'},{providers:s.providers});assert.equal(await s.store.get(id),null);}});
++test('account deletion and admin deletion wake cleanup; rejected requests cannot amplify queue',async t=>{const s=await setup(t);let before=s.wakes();assert.equal((await s.call('/api/analyses','POST',{consents:{}})).status,400);assert.equal(s.wakes(),before);const {id}=await(await s.call('/api/analyses','POST',{consents:{adult:true,terms:true,roast:true}})).json();await s.call('/auth/kakao');const userId=(await s.store.get(id)).userId;s.config.env.DEMO_ADMIN_ENABLED='true';before=s.wakes();assert.equal((await s.call(`/api/admin/analyses/${id}`,'DELETE')).status,202);assert.equal(s.wakes(),before+1);before=s.wakes();assert.equal((await s.call('/api/account','DELETE')).status,204);assert.equal(s.wakes(),before+1);});
+--- before/supabase/migrations/20260912130000_vercel_runtime.sql
++++ after/supabase/migrations/20260912130000_vercel_runtime.sql
+@@ -0,0 +1,61 @@
++-- Delivery coordination only; jobs, request ledger, events and tombstones retain
++-- all business state. Neither browsers nor authenticated end users may call these.
++create table public.runtime_semaphore(id boolean primary key default true check(id),token uuid,lease_until timestamptz);
++insert into public.runtime_semaphore(id) values(true);
++alter table public.runtime_semaphore enable row level security;
++revoke all on public.runtime_semaphore from public,anon,authenticated;
++grant all on public.runtime_semaphore to service_role;
++alter table public.revoked_accounts add column retry_at timestamptz not null default now();
++create index storage_transfers_checked_idx on public.storage_transfers(checked_at nulls first);
++create index revoked_accounts_retry_idx on public.revoked_accounts(retry_at) where not auth_deleted;
++create index jobs_runtime_pending_idx on public.jobs(status,lease_until) where status in ('pending','running');
++create index analyses_runtime_expiry_idx on public.analyses((document->>'expiresAt'));
++create index analyses_runtime_deleted_idx on public.analyses((document->>'deletedAt')) where document->>'deletedAt' is not null;
++create function public.runtime_acquire(p_token uuid) returns boolean language plpgsql security invoker set search_path='' as $$
++begin
++ update public.runtime_semaphore set token=p_token,lease_until=now()+interval '310 seconds' where id and (lease_until is null or lease_until<=now());
++ return found;
++end $$;
++create function public.runtime_release(p_token uuid) returns void language sql security invoker set search_path='' as $$
++ update public.runtime_semaphore set token=null,lease_until=null where id and token=p_token;
++$$;
++create function public.runtime_due_transfers() returns setof public.storage_transfers language sql security invoker set search_path='' as $$
++ select * from public.storage_transfers where
++ (cleanup_requested and (checked_at is null or checked_at<=now()-interval '1 hour')) or
++ (not cleanup_requested and (checked_at is null or checked_at<=now()-interval '1 day'))
++ order by checked_at nulls first,path limit 10;
++$$;
++create function public.runtime_prune() returns void language plpgsql security invoker set search_path='' as $$
++begin
++ update public.ai_requests set analysis_id=null,user_id=null where id in
++ (select r.id from public.ai_requests r where exists(select 1 from public.analyses a where a.id=r.analysis_id and (a.document->>'deletedAt' is not null or a.document->>'expiresAt'<=to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) or exists(select 1 from public.revoked_accounts a where a.user_id=r.user_id) limit 100);
++ delete from public.ai_requests where id in(select id from public.ai_requests where started_at<now()-interval '30 days' limit 100);
++ delete from public.admin_audit where id in(select id from public.admin_audit where created_at<now()-interval '30 days' limit 100);
++ delete from public.analytics_outbox where id in(select id from public.analytics_outbox where created_at<now()-interval '30 days' limit 100);
++ delete from public.analytics_sessions where session_key in(select session_key from public.analytics_sessions where created_at<now()-interval '30 days' limit 100);
++ delete from public.events where event_id in(select event_id from public.events where created_at<now()-interval '30 days' limit 100);
++ delete from public.daily_counters where (day,key) in(select day,key from public.daily_counters where day<(now() at time zone 'UTC')::date-2 limit 100);
++ delete from public.guests where token_hash in(select token_hash from public.guests where last_seen<now()-interval '30 days' limit 100);
++ delete from public.shares where token in(select token from public.shares where expires_at<=now() limit 100);
++end $$;
++create function public.runtime_next_work(p_analytics boolean default true) returns jsonb language sql security invoker set search_path='' as $$
++ with work(at) as (
++ select case when status='pending' then now() else coalesce(lease_until,now()) end from public.jobs where status in ('pending','running')
++ union all select case when status='sending' then greatest(next_at,coalesce(lease_until,now())) else next_at end from public.analytics_outbox where p_analytics and status in ('pending','sending')
++ union all select now() where exists(select 1 from public.analyses where document->>'deletedAt' is not null or document->>'expiresAt'<=to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
++ union all select retry_at from public.revoked_accounts where not auth_deleted
++ union all select coalesce(checked_at+interval '1 hour',now()) from public.storage_transfers where cleanup_requested
++ union all select now() where exists(select 1 from public.runtime_due_transfers())
++ union all select now() where exists(select 1 from public.ai_requests where started_at<now()-interval '30 days')
++ or exists(select 1 from public.ai_requests r where exists(select 1 from public.analyses a where a.id=r.analysis_id and (a.document->>'deletedAt' is not null or a.document->>'expiresAt'<=to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) or exists(select 1 from public.revoked_accounts a where a.user_id=r.user_id))
++ or exists(select 1 from public.admin_audit where created_at<now()-interval '30 days')
++ or exists(select 1 from public.analytics_outbox where created_at<now()-interval '30 days')
++ or exists(select 1 from public.analytics_sessions where created_at<now()-interval '30 days')
++ or exists(select 1 from public.events where created_at<now()-interval '30 days')
++ or exists(select 1 from public.guests where last_seen<now()-interval '30 days')
++ or exists(select 1 from public.daily_counters where day<(now() at time zone 'UTC')::date-2)
++ or exists(select 1 from public.shares where expires_at<=now())
++ ) select jsonb_build_object('delaySeconds',case when min(at) is null then null else greatest(0,ceil(extract(epoch from min(at)-now()))) end,'paid',exists(select 1 from public.jobs where status in ('pending','running'))) from work;
++$$;
++revoke all on function public.runtime_acquire(uuid),public.runtime_release(uuid),public.runtime_due_transfers(),public.runtime_prune(),public.runtime_next_work(boolean) from public,anon,authenticated;
++grant execute on function public.runtime_acquire(uuid),public.runtime_release(uuid),public.runtime_due_transfers(),public.runtime_prune(),public.runtime_next_work(boolean) to service_role;
+--- before/api/runtime-cron.mjs
++++ after/api/runtime-cron.mjs
+@@ -0,0 +1,2 @@
++import {cronHandler} from '../server/vercel-runtime.mjs';
++export default cronHandler();
+--- before/api/app.mjs
++++ after/api/app.mjs
+@@ -0,0 +1,5 @@
++import {getRuntime} from '../server/vercel-runtime.mjs';
++export const config={api:{bodyParser:false}};
++export default function handler(req,res){
++  try{return getRuntime().app(req,res);}catch{res.statusCode=503;res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');res.end(JSON.stringify({error:{code:'RUNTIME_UNAVAILABLE',message:'서비스 준비 중이에요. 잠시 뒤 다시 확인해주세요.'}}));}
++}
+--- before/api/runtime-queue.mjs
++++ after/api/runtime-queue.mjs
+@@ -0,0 +1,6 @@
++import {queueClient} from '../server/dispatch.mjs';
++import {getRuntime} from '../server/vercel-runtime.mjs';
++export default queueClient.handleNodeCallback(async message=>{
++  const {dispatcher,providers}=getRuntime();
++  await dispatcher.callback(message,{providers});
++},{visibilityTimeoutSeconds:360,retry:(_error,metadata)=>({afterSeconds:Math.min(3600,30*2**Math.min(metadata.deliveryCount,7))})});
+--- before/package.json
++++ after/package.json
+@@ -3,23 +3,26 @@
+   "version": "1.0.0",
+   "private": true,
+   "type": "commonjs",
+   "engines": {
+-    "node": ">=24"
++    "node": "24.x"
+   },
+   "scripts": {
+     "start": "node --env-file-if-exists=.env --env-file-if-exists=.env.local server/app.mjs",
+     "dev:demo": "DEMO_MODE=true node server/app.mjs",
+     "worker": "node --env-file-if-exists=.env --env-file-if-exists=.env.local server/worker.mjs",
+     "worker:demo": "DEMO_MODE=true node server/worker.mjs --once",
+-    "test": "node --test server/character-image.test.mjs tests/server/*.test.mjs tests/frontend/*.test.cjs tests/admin/*.test.mjs tests/admin-ui/*.test.cjs"
++    "test": "node --test server/character-image.test.mjs tests/server/*.test.mjs tests/frontend/*.test.cjs tests/admin/*.test.mjs tests/admin-ui/*.test.cjs tests/vercel/*.test.mjs",
++    "build:vercel": "node server/build-vercel.mjs"
+   },
+   "dependencies": {
+     "@google/genai": "2.22.0",
+     "@supabase/ssr": "0.12.7",
+     "@supabase/supabase-js": "2.116.0",
++    "@vercel/oidc": "3.8.7",
++    "@vercel/queue": "0.5.1",
+     "express": "5.2.1",
++    "google-auth-library": "10.9.1",
+     "multer": "2.3.0",
+-    "sharp": "0.35.4",
+-    "google-auth-library": "10.9.1"
++    "sharp": "0.35.4"
+   }
+ }
+--- before/package-lock.json
++++ after/package-lock.json
+@@ -10,15 +10,17 @@
+       "dependencies": {
+         "@google/genai": "2.22.0",
+         "@supabase/ssr": "0.12.7",
+         "@supabase/supabase-js": "2.116.0",
++        "@vercel/oidc": "3.8.7",
++        "@vercel/queue": "0.5.1",
+         "express": "5.2.1",
+         "google-auth-library": "10.9.1",
+         "multer": "2.3.0",
+         "sharp": "0.35.4"
+       },
+       "engines": {
+-        "node": ">=24"
++        "node": "24.x"
+       }
+     },
+     "node_modules/@emnapi/runtime": {
+       "version": "1.11.3",
+@@ -729,8 +731,67 @@
+       "resolved": "https://registry.npmjs.org/@types/retry/-/retry-0.12.0.tgz",
+       "integrity": "sha512-wWKOClTTiizcZhXnPY4wikVAwmdYHp8q6DmC+EJUzAMsycb7HB32Kh9RN4+0gExjmPmZSAQjgURXIGATPegAvA==",
+       "license": "MIT"
+     },
++    "node_modules/@vercel/cli-config": {
++      "version": "0.2.6",
++      "resolved": "https://registry.npmjs.org/@vercel/cli-config/-/cli-config-0.2.6.tgz",
++      "integrity": "sha512-2AsKCf6gE/Eniq09ARm1RK9rQMV5pcAHU7BFcR9MISO+4/RsjjkaYbQN6G85/xi9pYZ5CJNXvYn4TI6p1jKBcg==",
++      "license": "Apache-2.0",
++      "dependencies": {
++        "xdg-app-paths": "5",
++        "zod": "4.1.11"
++      }
++    },
++    "node_modules/@vercel/cli-exec": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmjs.org/@vercel/cli-exec/-/cli-exec-1.0.1.tgz",
++      "integrity": "sha512-g9XerViJ/paZujufXYcu5XYI2vU2rtB4sgdpjUHde5RnOkdmpu0ngH46LCFGHoPXO/C+qDPSczIHIRN+8Q2YKQ==",
++      "license": "Apache-2.0",
++      "dependencies": {
++        "execa": "5.1.1"
++      },
++      "engines": {
++        "node": ">= 18"
++      }
++    },
++    "node_modules/@vercel/oidc": {
++      "version": "3.8.7",
++      "resolved": "https://registry.npmjs.org/@vercel/oidc/-/oidc-3.8.7.tgz",
++      "integrity": "sha512-fRu59npOu+1vsV570tiLKskfuRyOJ1MqceAkXbTIfWPnM+c9ve1tSK81oj4umKKirymlGUss3V60Lm5I38rKDw==",
++      "license": "Apache-2.0",
++      "dependencies": {
++        "@vercel/cli-config": "0.2.6",
++        "@vercel/cli-exec": "1.0.1",
++        "jose": "^5.9.6"
++      },
++      "engines": {
++        "node": ">= 20"
++      }
++    },
++    "node_modules/@vercel/queue": {
++      "version": "0.5.1",
++      "resolved": "https://registry.npmjs.org/@vercel/queue/-/queue-0.5.1.tgz",
++      "integrity": "sha512-7gO8hOtIh15UDzbjCg7oJDOwY1Hs3XC4xSK6HjMVo93Ge3oEhPZJ18ogamwZTXwcFRYwvgN1vp2w3+zgqfIpoA==",
++      "license": "MIT",
++      "dependencies": {
++        "@vercel/oidc": "^3.0.5",
++        "minimatch": "^10.2.4",
++        "mixpart": "0.0.6",
++        "picocolors": "^1.1.1"
++      },
++      "engines": {
++        "node": ">=20.0.0"
++      },
++      "peerDependencies": {
++        "@opentelemetry/api": "^1.0.0"
++      },
++      "peerDependenciesMeta": {
++        "@opentelemetry/api": {
++          "optional": true
++        }
++      }
++    },
+     "node_modules/accepts": {
+       "version": "2.0.0",
+       "resolved": "https://registry.npmjs.org/accepts/-/accepts-2.0.0.tgz",
+       "integrity": "sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==",
+@@ -756,8 +817,17 @@
+       "version": "1.0.0",
+       "resolved": "https://registry.npmjs.org/append-field/-/append-field-1.0.0.tgz",
+       "integrity": "sha512-klpgFSWLW1ZEs8svjfb7g4qWY0YS5imI82dTg+QahUvJ8YqAY0P10Uk8tTyh9ZGuYEZEMaeJYCF5BFuX552hsw==",
+       "license": "MIT"
++    },
++    "node_modules/balanced-match": {
++      "version": "4.0.4",
++      "resolved": "https://registry.npmjs.org/balanced-match/-/balanced-match-4.0.4.tgz",
++      "integrity": "sha512-BLrgEcRTwX2o6gGxGOCNyMvGSp35YofuYzw9h1IMTRmKqttAZZVU67bdb9Pr2vUHA8+j3i2tJfjO6C6+4myGTA==",
++      "license": "MIT",
++      "engines": {
++        "node": "18 || 20 || >=22"
++      }
+     },
+     "node_modules/base64-js": {
+       "version": "1.5.1",
+       "resolved": "https://registry.npmjs.org/base64-js/-/base64-js-1.5.1.tgz",
+@@ -823,8 +893,20 @@
+         "type": "opencollective",
+         "url": "https://opencollective.com/express"
+       }
+     },
++    "node_modules/brace-expansion": {
++      "version": "5.0.9",
++      "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.9.tgz",
++      "integrity": "sha512-ScQ4IuvIEF1TMlP7Zt+vjJ//9zlPb2SDcxWxM3bk8s6t6GGdJ7KO1dCcTidOPJKePW30LE/2cT7wCyPho9/Wxg==",
++      "license": "MIT",
++      "dependencies": {
++        "balanced-match": "^4.0.2"
++      },
++      "engines": {
++        "node": "20 || >=22"
++      }
++    },
+     "node_modules/buffer-equal-constant-time": {
+       "version": "1.0.1",
+       "resolved": "https://registry.npmjs.org/buffer-equal-constant-time/-/buffer-equal-constant-time-1.0.1.tgz",
+       "integrity": "sha512-zRpUiDwd/xk6ADqPMATG8vc9VPrkck7T07OIx0gnjmJAnHnTVXNQG3vfvWNuiZIkwu9KrKdA1iJKfsfTVxE6NA==",
+@@ -943,8 +1025,22 @@
+       "engines": {
+         "node": ">=6.6.0"
+       }
+     },
++    "node_modules/cross-spawn": {
++      "version": "7.0.6",
++      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz",
++      "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
++      "license": "MIT",
++      "dependencies": {
++        "path-key": "^3.1.0",
++        "shebang-command": "^2.0.0",
++        "which": "^2.0.1"
++      },
++      "engines": {
++        "node": ">= 8"
++      }
++    },
+     "node_modules/data-uri-to-buffer": {
+       "version": "4.0.1",
+       "resolved": "https://registry.npmjs.org/data-uri-to-buffer/-/data-uri-to-buffer-4.0.1.tgz",
+       "integrity": "sha512-0R9ikRb668HB7QDxT1vkpuUBtqc53YyAwMwGeUFKRojY/NWKvdZ+9UYtRfGmhqNbRkTSVpMbmyhXipFFv2cb/A==",
+@@ -1068,8 +1164,31 @@
+       "integrity": "sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==",
+       "license": "MIT",
+       "engines": {
+         "node": ">= 0.6"
++      }
++    },
++    "node_modules/execa": {
++      "version": "5.1.1",
++      "resolved": "https://registry.npmjs.org/execa/-/execa-5.1.1.tgz",
++      "integrity": "sha512-8uSpZZocAZRBAPIEINJj3Lo9HyGitllczc27Eh5YYojjMFMn8yHMDMaUHE2Jqfq05D/wucwI4JGURyXt1vchyg==",
++      "license": "MIT",
++      "dependencies": {
++        "cross-spawn": "^7.0.3",
++        "get-stream": "^6.0.0",
++        "human-signals": "^2.1.0",
++        "is-stream": "^2.0.0",
++        "merge-stream": "^2.0.0",
++        "npm-run-path": "^4.0.1",
++        "onetime": "^5.1.2",
++        "signal-exit": "^3.0.3",
++        "strip-final-newline": "^2.0.0"
++      },
++      "engines": {
++        "node": ">=10"
++      },
++      "funding": {
++        "url": "https://github.com/sindresorhus/execa?sponsor=1"
+       }
+     },
+     "node_modules/express": {
+       "version": "5.2.1",
+@@ -1276,8 +1395,20 @@
+       "engines": {
+         "node": ">= 0.4"
+       }
+     },
++    "node_modules/get-stream": {
++      "version": "6.0.1",
++      "resolved": "https://registry.npmjs.org/get-stream/-/get-stream-6.0.1.tgz",
++      "integrity": "sha512-ts6Wi+2j3jQjqi70w5AlN8DFnkSwC+MqmxEzdEALB2qXZYV3X/b1CTfgPLGJNMeAWxdPfU8FO1ms3NUfaHCPYg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=10"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
+     "node_modules/google-auth-library": {
+       "version": "10.9.1",
+       "resolved": "https://registry.npmjs.org/google-auth-library/-/google-auth-library-10.9.1.tgz",
+       "integrity": "sha512-i1ydyHrqcIxXkWh/uBmVkzCvIuq5yiK2ATndIe5XxKholrG/MTYP9xGYka4sQhrbIAgGjL2B6NOE7rFaiF3fXw==",
+@@ -1371,8 +1502,17 @@
+       "engines": {
+         "node": ">= 14"
+       }
+     },
++    "node_modules/human-signals": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/human-signals/-/human-signals-2.1.0.tgz",
++      "integrity": "sha512-B4FFZ6q/T2jhhksgkbEW3HBvWIfDW85snkQgawt07S7J5QXTk6BkNV+0yAeZrM5QpMAdYlocGoljn0sJ/WQkFw==",
++      "license": "Apache-2.0",
++      "engines": {
++        "node": ">=10.17.0"
++      }
++    },
+     "node_modules/iceberg-js": {
+       "version": "0.8.1",
+       "resolved": "https://registry.npmjs.org/iceberg-js/-/iceberg-js-0.8.1.tgz",
+       "integrity": "sha512-1dhVQZXhcHje7798IVM+xoo/1ZdVfzOMIc8/rgVSijRK38EDqOJoGula9N/8ZI5RD8QTxNQtK/Gozpr+qUqRRA==",
+@@ -1417,8 +1557,35 @@
+       "resolved": "https://registry.npmjs.org/is-promise/-/is-promise-4.0.0.tgz",
+       "integrity": "sha512-hvpoI6korhJMnej285dSg6nu1+e6uxs7zG3BYAm5byqDsgJNWwxzM6z6iZiAgQR4TJ30JmBTOwqZUw3WlyH3AQ==",
+       "license": "MIT"
+     },
++    "node_modules/is-stream": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/is-stream/-/is-stream-2.0.1.tgz",
++      "integrity": "sha512-hFoiJiTl63nn+kstHGBtewWSKnQLpyb155KHheA1l39uvtO9nWIop1p3udqPcUd/xbF1VLMO4n7OI6p7RbngDg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/isexe": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz",
++      "integrity": "sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==",
++      "license": "ISC"
++    },
++    "node_modules/jose": {
++      "version": "5.10.0",
++      "resolved": "https://registry.npmjs.org/jose/-/jose-5.10.0.tgz",
++      "integrity": "sha512-s+3Al/p9g32Iq+oqXxkW//7jk2Vig6FF1CFqzVXoTUXt2qz89YWbL+OwS17NFYEvxC35n0FKeGO2LGYSxeM2Gg==",
++      "license": "MIT",
++      "funding": {
++        "url": "https://github.com/sponsors/panva"
++      }
++    },
+     "node_modules/json-bigint": {
+       "version": "1.0.0",
+       "resolved": "https://registry.npmjs.org/json-bigint/-/json-bigint-1.0.0.tgz",
+       "integrity": "sha512-SiPv/8VpZuWbvLSMtTDU8hEfrZWg/mH/nV/b4o0CYbSxu1UIQPLdwKOCIyLQX+VIPO5vrLX3i8qtqFyhdPSUSQ==",
+@@ -1487,8 +1654,14 @@
+       "funding": {
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
+     },
++    "node_modules/merge-stream": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/merge-stream/-/merge-stream-2.0.0.tgz",
++      "integrity": "sha512-abv/qOcuPfk3URPfDzmZU1LKmuw8kT+0nIHvKrKgFrwifol/doWcdA4ZqsWQ8ENrFKkd67Mfpo/LovbIUsbt3w==",
++      "license": "MIT"
++    },
+     "node_modules/mime-db": {
+       "version": "1.54.0",
+       "resolved": "https://registry.npmjs.org/mime-db/-/mime-db-1.54.0.tgz",
+       "integrity": "sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ==",
+@@ -1510,8 +1683,41 @@
+       },
+       "funding": {
+         "type": "opencollective",
+         "url": "https://opencollective.com/express"
++      }
++    },
++    "node_modules/mimic-fn": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/mimic-fn/-/mimic-fn-2.1.0.tgz",
++      "integrity": "sha512-OqbOk5oEQeAZ8WXWydlu9HJjz9WVdEIvamMCcXmuqUYjTknH/sqsWvhQ3vgwKFRR1HpjvNBKQ37nbJgYzGqGcg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=6"
++      }
++    },
++    "node_modules/minimatch": {
++      "version": "10.2.6",
++      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-10.2.6.tgz",
++      "integrity": "sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A==",
++      "license": "BlueOak-1.0.0",
++      "dependencies": {
++        "brace-expansion": "^5.0.8"
++      },
++      "engines": {
++        "node": "18 || 20 || >=22"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/isaacs"
++      }
++    },
++    "node_modules/mixpart": {
++      "version": "0.0.6",
++      "resolved": "https://registry.npmjs.org/mixpart/-/mixpart-0.0.6.tgz",
++      "integrity": "sha512-CRdXtgfQH2jARmtNmPR0Q7jL20fiESbaYk1b0KvLD0jCdUuemepREtsbd8nbiY6BHV9OGGddAZITNXklupUPUQ==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=20.0.0"
+       }
+     },
+     "node_modules/ms": {
+       "version": "2.1.3",
+@@ -1647,8 +1853,20 @@
+         "type": "opencollective",
+         "url": "https://opencollective.com/node-fetch"
+       }
+     },
++    "node_modules/npm-run-path": {
++      "version": "4.0.1",
++      "resolved": "https://registry.npmjs.org/npm-run-path/-/npm-run-path-4.0.1.tgz",
++      "integrity": "sha512-S48WzZW777zhNIrn7gxOlISNAqi9ZC/uQFnRdbeIHhZhCA6UqpkOT8T1G7BvfdgP4Er8gF4sUbaS0i7QvIfCWw==",
++      "license": "MIT",
++      "dependencies": {
++        "path-key": "^3.0.0"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
+     "node_modules/object-inspect": {
+       "version": "1.13.4",
+       "resolved": "https://registry.npmjs.org/object-inspect/-/object-inspect-1.13.4.tgz",
+       "integrity": "sha512-W67iLl4J2EXEGTbfeHCffrjDfitvLANg0UlX3wFUUSTx92KXRFegMHUVgSqE+wvhAbi4WqjGg9czysTV2Epbew==",
+@@ -1680,8 +1898,32 @@
+       "dependencies": {
+         "wrappy": "1"
+       }
+     },
++    "node_modules/onetime": {
++      "version": "5.1.2",
++      "resolved": "https://registry.npmjs.org/onetime/-/onetime-5.1.2.tgz",
++      "integrity": "sha512-kbpaSSGJTWdAY5KPVeMOKXSrPtr8C8C7wodJbcsd51jRnmD+GZu8Y0VoU6Dm5Z4vWr0Ig/1NKuWRKf7j5aaYSg==",
++      "license": "MIT",
++      "dependencies": {
++        "mimic-fn": "^2.1.0"
++      },
++      "engines": {
++        "node": ">=6"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/os-paths": {
++      "version": "4.4.0",
++      "resolved": "https://registry.npmjs.org/os-paths/-/os-paths-4.4.0.tgz",
++      "integrity": "sha512-wrAwOeXp1RRMFfQY8Sy7VaGVmPocaLwSFOYCGKSyo8qmJ+/yaafCl5BCA1IQZWqFSRBrKDYFeR9d/VyQzfH/jg==",
++      "license": "MIT",
++      "engines": {
++        "node": ">= 6.0"
++      }
++    },
+     "node_modules/p-retry": {
+       "version": "4.6.2",
+       "resolved": "https://registry.npmjs.org/p-retry/-/p-retry-4.6.2.tgz",
+       "integrity": "sha512-312Id396EbJdvRONlngUx0NydfrIQ5lsYu0znKVUzVvArzEIt08V1qhtyESbGVd1FGX7UKtiFp5uwKZdM8wIuQ==",
+@@ -1702,8 +1944,17 @@
+       "engines": {
+         "node": ">= 0.8"
+       }
+     },
++    "node_modules/path-key": {
++      "version": "3.1.1",
++      "resolved": "https://registry.npmjs.org/path-key/-/path-key-3.1.1.tgz",
++      "integrity": "sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
+     "node_modules/path-to-regexp": {
+       "version": "8.4.2",
+       "resolved": "https://registry.npmjs.org/path-to-regexp/-/path-to-regexp-8.4.2.tgz",
+       "integrity": "sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA==",
+@@ -1711,8 +1962,14 @@
+       "funding": {
+         "type": "opencollective",
+         "url": "https://opencollective.com/express"
+       }
++    },
++    "node_modules/picocolors": {
++      "version": "1.1.1",
++      "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
++      "integrity": "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==",
++      "license": "ISC"
+     },
+     "node_modules/protobufjs": {
+       "version": "7.6.6",
+       "resolved": "https://registry.npmjs.org/protobufjs/-/protobufjs-7.6.6.tgz",
+@@ -1969,8 +2226,29 @@
+           "optional": true
+         }
+       }
+     },
++    "node_modules/shebang-command": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/shebang-command/-/shebang-command-2.0.0.tgz",
++      "integrity": "sha512-kHxr2zZpYtdmrN1qDjrrX/Z1rR1kG8Dx+gkpK1G4eXmvXswmcE1hTWBWYUzlraYw1/yZp6YuDY77YtvbN0dmDA==",
++      "license": "MIT",
++      "dependencies": {
++        "shebang-regex": "^3.0.0"
++      },
++      "engines": {
++        "node": ">=8"
++      }
++    },
++    "node_modules/shebang-regex": {
++      "version": "3.0.0",
++      "resolved": "https://registry.npmjs.org/shebang-regex/-/shebang-regex-3.0.0.tgz",
++      "integrity": "sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=8"
++      }
++    },
+     "node_modules/side-channel": {
+       "version": "1.1.1",
+       "resolved": "https://registry.npmjs.org/side-channel/-/side-channel-1.1.1.tgz",
+       "integrity": "sha512-6x6dK6zJdpTzF4sQeNYxwtvBzf6Eg4GtlesS94HOvTudUeyK2WXAaIfmDgsyslYrRBeFIlsi54AYsFGUuhmvrQ==",
+@@ -2041,8 +2319,14 @@
+       "funding": {
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
++    "node_modules/signal-exit": {
++      "version": "3.0.7",
++      "resolved": "https://registry.npmjs.org/signal-exit/-/signal-exit-3.0.7.tgz",
++      "integrity": "sha512-wnD2ZE+l+SPC/uoS0vXeE9L1+0wuaMqKlfz9AMUo38JsyLSBWSFcHR1Rri62LZc12vLr1gb3jl7iwQhgwpAbGQ==",
++      "license": "ISC"
++    },
+     "node_modules/statuses": {
+       "version": "2.0.2",
+       "resolved": "https://registry.npmjs.org/statuses/-/statuses-2.0.2.tgz",
+       "integrity": "sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==",
+@@ -2065,8 +2349,17 @@
+       "integrity": "sha512-hkRX8U1WjJFd8LsDJ2yQ/wWWxaopEsABU1XfkM8A+j0+85JAGppt16cr1Whg6KIbb4okU6Mql6BOj+uup/wKeA==",
+       "license": "MIT",
+       "dependencies": {
+         "safe-buffer": "~5.2.0"
++      }
++    },
++    "node_modules/strip-final-newline": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmjs.org/strip-final-newline/-/strip-final-newline-2.0.0.tgz",
++      "integrity": "sha512-BrpvfNAE3dcvq7ll3xVumzjKjZQ5tI1sEUIKr3Uoks0XUl45St3FlatVqef9prk4jRDzhW6WZg+3bk93y6pLjA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=6"
+       }
+     },
+     "node_modules/toidentifier": {
+       "version": "1.0.1",
+@@ -2154,8 +2447,23 @@
+       "version": "3.3.3",
+       "resolved": "https://registry.npmjs.org/web-streams-polyfill/-/web-streams-polyfill-3.3.3.tgz",
+       "integrity": "sha512-d2JWLCivmZYTSIoge9MsgFCZrt571BikcWGYkjC1khllbTeDlGqZ2D8vD8E/lJa8WGWbb7Plm8/XJYV7IJHZZw==",
+       "license": "MIT",
++      "engines": {
++        "node": ">= 8"
++      }
++    },
++    "node_modules/which": {
++      "version": "2.0.2",
++      "resolved": "https://registry.npmjs.org/which/-/which-2.0.2.tgz",
++      "integrity": "sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA==",
++      "license": "ISC",
++      "dependencies": {
++        "isexe": "^2.0.0"
++      },
++      "bin": {
++        "node-which": "bin/node-which"
++      },
+       "engines": {
+         "node": ">= 8"
+       }
+     },
+@@ -2184,7 +2492,41 @@
+         "utf-8-validate": {
+           "optional": true
+         }
+       }
++    },
++    "node_modules/xdg-app-paths": {
++      "version": "5.5.1",
++      "resolved": "https://registry.npmjs.org/xdg-app-paths/-/xdg-app-paths-5.5.1.tgz",
++      "integrity": "sha512-hI3flOB4PLZIy5prbtTpirobtPE2ZtZ52szO+2mM9Efp6ErM398La+C1lIpNWDfNoQk+6Lsi6nMcCwVB7pxeMQ==",
++      "license": "MIT",
++      "dependencies": {
++        "os-paths": "^4.0.1",
++        "xdg-portable": "^7.2.0"
++      },
++      "engines": {
++        "node": ">= 6.0"
++      }
++    },
++    "node_modules/xdg-portable": {
++      "version": "7.3.0",
++      "resolved": "https://registry.npmjs.org/xdg-portable/-/xdg-portable-7.3.0.tgz",
++      "integrity": "sha512-sqMMuL1rc0FmMBOzCpd0yuy9trqF2yTTVe+E9ogwCSWQCdDEtQUwrZPT6AxqtsFGRNxycgncbP/xmOOSPw5ZUw==",
++      "license": "MIT",
++      "dependencies": {
++        "os-paths": "^4.0.1"
++      },
++      "engines": {
++        "node": ">= 6.0"
++      }
++    },
++    "node_modules/zod": {
++      "version": "4.1.11",
++      "resolved": "https://registry.npmjs.org/zod/-/zod-4.1.11.tgz",
++      "integrity": "sha512-WPsqwxITS2tzx1bzhIKsEs19ABD5vmCVa4xBo2tq/SrV4RNZtfws1EnCWQXM6yh8bD08a1idvkB5MZSBiZsjwg==",
++      "license": "MIT",
++      "funding": {
++        "url": "https://github.com/sponsors/colinhacks"
++      }
+     }
+   }
+ }
+--- before/.env.example
++++ after/.env.example
+@@ -38,4 +38,14 @@
+ AMPLITUDE_DASHBOARD_URL=
+ AMPLITUDE_FUNNEL_CHART_URL=
+ AMPLITUDE_VISITOR_CHART_URL=
+ AMPLITUDE_SOURCE_CHART_URL=
++
++# Vercel production only; no private runtime on preview deployments.
++# APP_URL may initially use the trusted production domain system variable.
++# Public identity identifiers; provision through repository-scoped cloud setup.
++GCP_PROJECT_NUMBER=
++GCP_WORKLOAD_IDENTITY_POOL_ID=
++GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID=
++CRON_SECRET=
++# Metrics attribution only; never changes runtime authentication or isolation.
++SERVICE_ENVIRONMENT=
+--- before/vercel.json
++++ after/vercel.json
+@@ -0,0 +1,117 @@
++{
++  "$schema": "https://openapi.vercel.sh/vercel.json",
++  "framework": null,
++  "buildCommand": "npm run build:vercel",
++  "outputDirectory": "public",
++  "regions": [
++    "icn1"
++  ],
++  "functions": {
++    "api/app.mjs": {
++      "maxDuration": 300,
++      "includeFiles": "{public/**,server/assets/**,docs/designs/character-policy.js}",
++      "excludeFiles": "{tests/**,docs/superpowers/**,docs/operations/**,server/**/*.test.mjs,server/report.example.json,.env*}"
++    },
++    "api/runtime-queue.mjs": {
++      "maxDuration": 300,
++      "includeFiles": "{public/**,server/assets/**,docs/designs/character-policy.js}",
++      "excludeFiles": "{tests/**,docs/superpowers/**,docs/operations/**,server/**/*.test.mjs,server/report.example.json,.env*}",
++      "experimentalTriggers": [
++        {
++          "type": "queue/v2beta",
++          "topic": "hair-runtime-v1",
++          "retryAfterSeconds": 60,
++          "initialDelaySeconds": 0
++        }
++      ]
++    },
++    "api/runtime-cron.mjs": {
++      "maxDuration": 300,
++      "includeFiles": "{public/**,server/assets/**,docs/designs/character-policy.js}",
++      "excludeFiles": "{tests/**,docs/superpowers/**,docs/operations/**,server/**/*.test.mjs,server/report.example.json,.env*}"
++    }
++  },
++  "rewrites": [
++    {
++      "source": "/api/runtime-cron",
++      "destination": "/api/runtime-cron"
++    },
++    {
++      "source": "/api/runtime-queue",
++      "destination": "/api/runtime-queue"
++    },
++    {
++      "source": "/api/:path*",
++      "destination": "/api/app"
++    },
++    {
++      "source": "/auth/:path*",
++      "destination": "/api/app"
++    },
++    {
++      "source": "/s/:path*",
++      "destination": "/api/app"
++    },
++    {
++      "source": "/og-brand.png",
++      "destination": "/api/app"
++    },
++    {
++      "source": "/admin",
++      "destination": "/api/app"
++    },
++    {
++      "source": "/capture",
++      "destination": "/api/app"
++    },
++    {
++      "source": "/questions",
++      "destination": "/api/app"
++    },
++    {
++      "source": "/analyzing",
++      "destination": "/api/app"
++    },
++    {
++      "source": "/result/:path*",
++      "destination": "/api/app"
++    },
++    {
++      "source": "/records",
++      "destination": "/api/app"
++    }
++  ],
++  "crons": [
++    {
++      "path": "/api/runtime-cron",
++      "schedule": "0 18 * * *"
++    }
++  ],
++  "headers": [
++    {
++      "source": "/:path*",
++      "headers": [
++        {
++          "key": "X-Content-Type-Options",
++          "value": "nosniff"
++        },
++        {
++          "key": "Referrer-Policy",
++          "value": "same-origin"
++        },
++        {
++          "key": "X-Frame-Options",
++          "value": "DENY"
++        },
++        {
++          "key": "Cache-Control",
++          "value": "no-store"
++        },
++        {
++          "key": "Content-Security-Policy",
++          "value": "default-src 'self'; img-src 'self' data: blob: https://*.supabase.co; style-src 'self' 'unsafe-inline'; script-src 'self' https://t1.kakaocdn.net; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://sharer.kakao.com"
++        }
++      ]
++    }
++  ]
++}
+--- before/.vercelignore
++++ after/.vercelignore
+@@ -0,0 +1,19 @@
++*
++!api/
++!api/**
++!server/
++!server/*.mjs
++!server/assets/
++!server/assets/**
++!public/
++!public/**
++!docs/
++!docs/designs/
++!docs/designs/character-policy.js
++!package.json
++!package-lock.json
++!vercel.json
++server/*.test.mjs
++server/generate-character.mjs
++.env*
++.vercel/
+--- before/docs/operations/vercel-runtime.md
++++ after/docs/operations/vercel-runtime.md
+@@ -0,0 +1,58 @@
++# Vercel runtime
++
++The production deployment runs three Node24 functions in `icn1`: the existing Express application, a private `queue/v2beta` consumer, and a GET-only authenticated cron producer. Static output is only `public/`. The queue carries only `{version:1,type}`. Supabase jobs, request ledgers, analytics outbox and storage tombstones remain the authoritative state; the runtime semaphore coordinates consumers and does not represent business progress.
++
++## Dispatch and recovery
++
++A successful mutating HTTP response awaits a wake before ending. At most two sends are attempted, each bounded by a 4s timeout; the second requests a 30s delay and reuses the same random deduplication key. A timeout is an unknown send outcome. If both fail, the committed response is preserved and a fixed diagnostic is logged without payloads. The database work survives. The daily cron is the final recovery path during an outage, so a completely missed first wake can wait until the next daily run. Clients should not repeat a paid mutation to recover from a queue outage.
++
++Callbacks read the earliest durable work, stop when none exists, and delay themselves when work is not due. A service-only semaphore allows one callback into processing at a time. Its310s lease exceeds the300s function maximum. Release compares the owner UUID; a timed-out owner cannot release its replacement. Contention schedules a 330s recovery wake without claiming a job or consuming a paid retry.
++
++Before processing due work the callback persists a 330s recovery wake. Failure prevents processing and causes queue redelivery. It drains one analytics batch, invokes the unchanged `runOnce` once, performs bounded maintenance, then sends an immediate or delayed continuation if durable work remains. The existing240s job lease, generation/CAS checks, daily cap, request ledger and ambiguous/no-paid-retry rules still decide whether a provider call is permitted. Provider limits remain unchanged, including the180s image-generation ceiling. The SDK callback visibility is360s and failure retry delay is exponentially bounded at 1h. Message retention is7days. Short continuations use unique keys so a fast character follow-up cannot be deduplicated against the just-consumed analysis wake; longer safety wakes coalesce by30s due-time bucket.
++
++Maintenance handles at most 5 analysis records,25 photo/transfer pointers per analysis,10 due transfer checks,5 account revocations and100 rows per metadata table per batch, with a 35s soft deadline between units. Full pointer batches retain the analysis for continuation. Supabase requests in Vercel use15s network timeouts. Pending upload tombstones are retained indefinitely until settlement is known and retry at 1h; routine active transfers are checked daily. Account deletion failures also back off1h. Bounded pruning continues through additional callbacks until no expired metadata remains. At-most300s termination plus the pre-sent recovery wake handles slow or interrupted batches.
++
++Cron is configured as `0 18 * * *` (03:00 KST, once per day; Hobby execution precision applies). It only publishes a maintenance wake. `CRON_SECRET` must contain at least 32 characters; authorization uses a SHA-256/timing-safe comparison of the Bearer header. Missing config, wrong secrets and non-GET requests fail closed. Query-string secrets are never accepted.
++
++## Configuration and isolation
++
++Only `VERCEL_ENV=production` with `DEMO_MODE` disabled can initialize private runtime, queue dispatch, analytics or WIF. Preview/development deployments return a generic503 from dynamic application routes, even if production credentials were accidentally attached. No preview opt-in is implemented because no isolated preview database/identity was provided.
++
++Keep existing Supabase/provider/security configuration. Add these production environment variables through the Root-owned setup helper:
++
++- `GCP_PROJECT_NUMBER=919163272964`
++- `GCP_WORKLOAD_IDENTITY_POOL_ID=hair-loss-vercel`
++- `GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID=vercel-production`
++- `GOOGLE_CLOUD_PROJECT=gen-lang-client-0311522474`
++- `VERTEX_SERVICE_ACCOUNT=hair-loss-vertex@gen-lang-client-0311522474.iam.gserviceaccount.com`
++- A private random `CRON_SECRET`, at least 32 characters.
++- `SERVICE_ENVIRONMENT=integration` for authored smoke validation, then `production` for final traffic. Allowed labels are production/integration/development/preview. If absent, existing NODE_ENV labeling remains. This setting changes metrics attribution only.
++
++The WIF external-account audience is `//iam.googleapis.com/projects/919163272964/locations/global/workloadIdentityPools/hair-loss-vercel/providers/vercel-production`; the Vercel OIDC custom audience is the corresponding `https://iam.googleapis.com/...` URL. STS and service-account impersonation endpoints are fixed in code. Missing or invalid WIF config cannot fall back to shared ADC. Local dedicated-target impersonation remains unchanged.
++
++Prefer explicit `APP_URL` as the canonical HTTPS origin. For the first production deployment only, absent APP_URL can use the documented platform `VERCEL_PROJECT_PRODUCTION_URL`. Only a syntactically valid bare hostname is accepted. No request Host/forwarded-host header sets the canonical origin. IP limiting uses only Vercel's documented overwritten `x-vercel-forwarded-for` header in Vercel, with strict IP parsing; local servers continue to use their socket-derived Express IP.
++
++## Uploads and packaging
++
++The client accepts supported source photos through 10MB, uses EXIF-aware `createImageBitmap`, proportionally draws at a maximum1600px edge and encodes WebP. Up to three independent candidates are encoded from the original pixels, without chained recompression. Output is capped at750000bytes, comfortably below the4.5MB multipart limit. Unsupported HEIC, decoder/encoder errors and excessive images show an actionable JPEG/PNG alternative. Stale selections are discarded and bitmaps/canvases/object URLs released. Server byte/pixel/MIME validation and normalization remain authoritative; the worker reads exactly the normalized stored bytes.
++
++`.vercelignore` allowlists runtime sources, public assets, dependency manifests, configuration and the one approved character-policy file. No env files, tests, fixture photos, integration reports/snapshots, prototype galleries or private configuration are uploaded. Every function explicitly includes approved policy/public/OG assets. Global static headers preserve CSP/no-store/frame/referrer/content-type defenses. `npm run build:vercel` checks all entrypoints, native Sharp and required assets without contacting a store, queue or provider.
++
++Deploy source with the linked Vercel CLI. Do not use `--prebuilt` from macOS: native Sharp must be installed and traced in Vercel's Linux build. The lockfile retains Linux x64/arm64 optional native packages. Do not pull environment values into `.env.local`. Local `npm start`, `npm run worker`, demo and Docker entrypoints remain separate and unchanged.
++
++## Production rollout (Root only)
++
++1. Read this repository's Supabase organizations/projects through `node scripts/supabase-account.mjs ...`, verify target `eupycijlcomdqtnahezl`, review and apply migration `20260912130000_vercel_runtime.sql` through the repository-scoped wrapper. Never change global credentials.
++2. Verify production-only environment setup, team OIDC/system-variable exposure and `SERVICE_ENVIRONMENT=integration`. The WIF resources are already provisioned by Root. APP_URL may be absent for the initial trusted-domain fallback.
++3. Run `npm ci` and `npm run build:vercel`; deploy source with `vercel deploy --prod --yes --scope ascentums-projects`. The existing `.vercel/project.json` must still identify `prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`.
++4. Inspect the production deployment and alias. Set explicit APP_URL to that verified production origin, configure matching Supabase/Kakao OAuth return URLs, then deploy source again if configuration changed. Do not infer the origin from a request header.
++5. Root runs public/guest and guarded authored-photo queue/WIF/ledger/outbox/deletion smoke checks, OAuth/share/admin browser checks, cron authorization checks and verifies the queue endpoint is private. All deployed packaging, private-trigger routing, WIF claims and service delivery require this live verification.
++6. Change SERVICE_ENVIRONMENT to production, deploy final source and verify configuration/health. Supabase jobs are deployment-independent; a new deployment's authenticated maintenance cron can reconcile backlog even though Vercel queue delivery is pinned to the originating deployment.
++
++## Official references verified2026-09-12
++
++- [Queue quickstart](https://vercel.com/docs/queues/quickstart), [SDK](https://vercel.com/docs/queues/sdk), [pricing and limits](https://vercel.com/docs/queues/pricing), [icn1 pricing](https://vercel.com/docs/pricing/regional-pricing/icn1).
++- [GCP OIDC](https://vercel.com/docs/oidc/gcp), [system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables), [request headers](https://vercel.com/docs/headers/request-headers).
++- [Express integration](https://vercel.com/docs/frameworks/backend/express), [Node runtime](https://vercel.com/docs/functions/runtimes/node-js), [function limits](https://vercel.com/docs/functions/limitations), [cron plans](https://vercel.com/docs/cron-jobs/usage-and-pricing).
++
++Pinned SDKs: `@vercel/queue0.5.1`, `@vercel/oidc3.8.7`, existing `google-auth-library10.9.1`. Current queue TTL is7days; the installed skill's24h maximum was stale. Official push-trigger schema does not expose maxConcurrency, so no undocumented field is used; the database semaphore bounds processing instead.

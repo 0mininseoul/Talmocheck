@@ -1,0 +1,30 @@
+-- Repo-owned local hair_sql_verify only. Every fixture is rolled back.
+begin;
+set local role service_role;
+do $$ declare state jsonb; first uuid:=gen_random_uuid(); second uuid:=gen_random_uuid(); n integer;begin
+ if has_table_privilege('anon','public.runtime_semaphore','select') or has_function_privilege('authenticated','public.runtime_acquire(uuid)','execute') or has_function_privilege('anon','public.runtime_next_work(boolean)','execute') then raise exception 'runtime privilege leak';end if;
+ if not public.runtime_acquire(first) or public.runtime_acquire(second) then raise exception 'concurrent semaphore acquired';end if;
+ update public.runtime_semaphore set lease_until=now()-interval '1 second';
+ if not public.runtime_acquire(second) then raise exception 'expired semaphore not reclaimed';end if;
+ perform public.runtime_release(first);
+ if not exists(select 1 from public.runtime_semaphore where token=second) then raise exception 'stale release unlocked successor';end if;
+ perform public.runtime_release(second);
+ state:=public.runtime_next_work(true);if state->>'delaySeconds' is not null then raise exception 'empty work spins %',state;end if;
+ insert into public.analytics_outbox(id,payload,status,next_at) values(gen_random_uuid(),'{}','pending',now()+interval '20 seconds');
+ state:=public.runtime_next_work(true);if (state->>'delaySeconds')::integer<>20 or (state->>'paid')::boolean then raise exception 'outbox backoff not respected %',state;end if;
+ state:=public.runtime_next_work(false);if state->>'delaySeconds' is not null then raise exception 'disabled analytics spins';end if;
+ delete from public.analytics_outbox;
+ insert into public.storage_transfers(path,analysis_id,expires_at,state,cleanup_requested,checked_at) values('fixture/pending',gen_random_uuid(),now()+interval '1 day','pending',true,now());
+ state:=public.runtime_next_work(true);if (state->>'delaySeconds')::integer<>3600 then raise exception 'tombstone retry missing %',state;end if;
+ if exists(select 1 from public.runtime_due_transfers()) then raise exception 'tombstone spins early';end if;
+ update public.storage_transfers set checked_at=now()-interval '2 hours';
+ select count(*) into n from public.runtime_due_transfers();if n<>1 then raise exception 'tombstone not reconciled';end if;
+ delete from public.storage_transfers;
+ insert into public.events(event_id,name,created_at) select gen_random_uuid(),'landing_view',now()-interval '31 days' from generate_series(1,205);
+ perform public.runtime_prune();select count(*) into n from public.events;if n<>105 then raise exception 'prune batch unbounded %',n;end if;
+ state:=public.runtime_next_work(true);if (state->>'delaySeconds')::integer<>0 then raise exception 'prune continuation absent';end if;
+ perform public.runtime_prune();perform public.runtime_prune();
+ state:=public.runtime_next_work(true);if state->>'delaySeconds' is not null then raise exception 'prune does not stop %',state;end if;
+ raise notice 'runtime SQL privileges, exclusive CAS lease, future/outbox/tombstone wakes and bounded prune passed';
+end $$;
+rollback;

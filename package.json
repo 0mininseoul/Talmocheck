@@ -1,0 +1,28 @@
+{
+  "name": "hair-loss-diagnostic",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env --env-file-if-exists=.env.local server/app.mjs",
+    "dev:demo": "DEMO_MODE=true node server/app.mjs",
+    "worker": "node --env-file-if-exists=.env --env-file-if-exists=.env.local server/worker.mjs",
+    "worker:demo": "DEMO_MODE=true node server/worker.mjs --once",
+    "test": "node --test server/character-image.test.mjs tests/server/*.test.mjs tests/frontend/*.test.cjs tests/admin/*.test.mjs tests/admin-ui/*.test.cjs tests/vercel/*.test.mjs",
+    "build:vercel": "node server/build-vercel.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "2.22.0",
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.116.0",
+    "@vercel/oidc": "3.8.7",
+    "@vercel/queue": "0.5.1",
+    "express": "5.2.1",
+    "google-auth-library": "10.9.1",
+    "multer": "2.3.0",
+    "sharp": "0.35.4"
+  }
+}

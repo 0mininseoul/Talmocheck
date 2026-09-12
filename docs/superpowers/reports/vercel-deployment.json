@@ -1,0 +1,38 @@
+{
+  "id": "dpl_6x2XUecUGA19v4zi79CjsVHgJVnF",
+  "state": "READY",
+  "target": "production",
+  "regions": [
+    "icn1"
+  ],
+  "alias": [
+    "hair-loss-diagnostic.vercel.app",
+    "hair-loss-diagnostic-ascentums-projects.vercel.app"
+  ],
+  "lambdaRuntimeStats": "{\"nodejs\":3}",
+  "functions": {
+    "api/app.mjs": {
+      "maxDuration": 300,
+      "includeFiles": "{public/**,server/assets/**,docs/designs/character-policy.js}",
+      "excludeFiles": "{tests/**,docs/superpowers/**,docs/operations/**,server/**/*.test.mjs,server/report.example.json,.env*}"
+    },
+    "api/runtime-queue.mjs": {
+      "maxDuration": 300,
+      "includeFiles": "{public/**,server/assets/**,docs/designs/character-policy.js}",
+      "excludeFiles": "{tests/**,docs/superpowers/**,docs/operations/**,server/**/*.test.mjs,server/report.example.json,.env*}",
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "hair-runtime-v1",
+          "retryAfterSeconds": 60,
+          "initialDelaySeconds": 0
+        }
+      ]
+    },
+    "api/runtime-cron.mjs": {
+      "maxDuration": 300,
+      "includeFiles": "{public/**,server/assets/**,docs/designs/character-policy.js}",
+      "excludeFiles": "{tests/**,docs/superpowers/**,docs/operations/**,server/**/*.test.mjs,server/report.example.json,.env*}"
+    }
+  }
+}

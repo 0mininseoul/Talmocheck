@@ -1,0 +1,13 @@
+{
+  "at": "2026-09-12T11:11:20.092Z",
+  "project": "gen-lang-client-0311522474",
+  "serviceAccount": "hair-loss-vertex@gen-lang-client-0311522474.iam.gserviceaccount.com",
+  "provider": "projects/919163272964/locations/global/workloadIdentityPools/hair-loss-vercel/providers/vercel-production",
+  "issuer": "https://oidc.vercel.com/0minseouls-projects",
+  "condition": "assertion.sub == 'owner:0minseouls-projects:project:hair-loss-diagnostic:environment:production' && assertion.owner_id == 'team_USVQhzAzs57gIGsmuHIRKv3f' && assertion.project_id == 'prj_p18qAtA4P5N0iGsJkGE28ldt3VW7' && assertion.environment == 'production'",
+  "oldPrincipalRemoved": true,
+  "newPrincipalPresent": true,
+  "otherBindingsPreserved": true,
+  "privateKeysCreated": false,
+  "runtimeTokenExchange": "pending new-team deployment verification"
+}

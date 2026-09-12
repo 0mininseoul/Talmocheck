@@ -1,0 +1,16 @@
+{
+  "bytes": 6492756,
+  "width": 1800,
+  "height": 1200,
+  "purpose": "Synthetic input to verify browser preprocessing; never submit to an AI job",
+  "multipartBytes": 553116,
+  "responseStatus": 201,
+  "storedBytes": 503416,
+  "storedWidth": 1280,
+  "storedHeight": 853,
+  "browserConsoleErrors": 0,
+  "browser": "Codex in-app",
+  "result": "passed",
+  "paidProviderCalls": 0,
+  "localFixtureAndProcessRemoved": true
+}

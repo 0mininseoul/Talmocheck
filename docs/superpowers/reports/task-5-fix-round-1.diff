@@ -1,0 +1,263 @@
+--- a/public/admin-core.js
++++ b/public/admin-core.js
+@@ -73,26 +73,53 @@
+   function createRequestGate() {
+     let generation=0, controller=null;
+     return Object.freeze({
+       begin(){ controller?.abort(); controller=new AbortController(); return {generation:++generation,signal:controller.signal}; },
+       current(token){ return token?.generation===generation&&!token.signal.aborted; },
+       cancel(){ controller?.abort(); generation++; controller=null; },
+     });
+   }
++  function createSelectionController({schedule=setTimeout,cancelSchedule=clearTimeout}={}) {
++    let generation=0,current=null,timer=null;
++    const cancelTimer=()=>{if(timer!==null)cancelSchedule(timer);timer=null;};
++    return Object.freeze({
++      select(kind,id){cancelTimer();current={kind,id};generation++;return generation;},
++      clear(){cancelTimer();current=null;generation++;},
++      isCurrent(kind,id,token){return current?.kind===kind&&current?.id===id&&generation===token;},
++      schedule(kind,id,token,delay,callback){
++        cancelTimer();
++        timer=schedule(()=>{timer=null;if(current?.kind===kind&&current?.id===id&&generation===token)callback();},delay);
++      },
++      cancelScheduled(){cancelTimer();},
++      snapshot(){return {current:current?{...current}:null,generation};},
++    });
++  }
++  function createAdminStateController() {
++    let access='pending',mutation=null;
++    return Object.freeze({
++      beginSession(){access='pending';mutation=null;return access;},
++      setSession(session){access=accessState(session);return access;},
++      failSession(){access='error';return access;},
++      canOperate(){return access==='admin';},
++      beginMutation(action){if(access!=='admin'||mutation||!action?.id)return false;mutation={...action};return true;},
++      finishMutation(){const previous=mutation;mutation=null;return previous;},
++      snapshot(){return {access,mutation:mutation?{...mutation}:null};},
++    });
++  }
+   function chartPoints(values,width=640,height=150,padding=12) {
+     const nums=(values||[]).map(Number); if(!nums.length||nums.some(v=>!Number.isFinite(v))) return '';
+     const max=Math.max(...nums,1), span=Math.max(nums.length-1,1);
+     return nums.map((v,i)=>`${padding+(i/span)*(width-padding*2)},${height-padding-(v/max)*(height-padding*2)}`).join(' ');
+   }
+   function confirmation(kind, target) {
+     if (!target?.id) return null;
+     if(kind==='delete') return {kind,id:target.id,title:'저장 기록을 삭제할까요?',message:`${date(target.createdAt,{withTime:false})} · ${target.id}의 접근을 즉시 차단합니다. 실제 파일 정리는 잠시 대기할 수 있어요.`,confirm:'접근 차단 및 삭제'};
+     if(kind==='share') return {kind,id:target.id,title:'공유를 중단할까요?',message:`${date(target.createdAt,{withTime:false})} · ${target.id}의 기존 공유 링크를 중단합니다. 저장 기록은 유지돼요.`,confirm:'공유 중단'};
+     return null;
+   }
+   function mutationRequest(action, confirmed) {
+     if (!confirmed || !action?.id || !['delete','share'].includes(action.kind)) return null;
+     return {method:'DELETE',path:`/api/admin/analyses/${action.id}${action.kind==='share'?'/share':''}`};
+   }
+ 
+-  return Object.freeze({ALLOWED_DAYS,ANSWER_LABELS,VALUE_LABELS,escapeHtml,date,number,bytes,usd,percent,label,valueLabel,errorMessage,accessState,normalizeDays,costState,query,pageState,mediaRefreshDelay,safeAmplitudeLink,createRequestGate,chartPoints,confirmation,mutationRequest});
++  return Object.freeze({ALLOWED_DAYS,ANSWER_LABELS,VALUE_LABELS,escapeHtml,date,number,bytes,usd,percent,label,valueLabel,errorMessage,accessState,normalizeDays,costState,query,pageState,mediaRefreshDelay,safeAmplitudeLink,createRequestGate,createSelectionController,createAdminStateController,chartPoints,confirmation,mutationRequest});
+ });
+--- a/public/admin.css
++++ b/public/admin.css
+@@ -1,7 +1,8 @@
+ @font-face{font-family:Pretendard;src:url('/assets/PretendardVariable.woff2') format('woff2');font-weight:100 900;font-display:swap}
+ :root{--paper:#f4f1e8;--ink:#17201d;--muted:#68716d;--line:#d4d2c8;--teal:#087c71;--teal-soft:#d9eee9;--acid:#ddf25e;--red:#b43a32;--red-soft:#f6dfda;--amber:#a56813;--white:#fbfaf5;--shadow:0 16px 50px rgba(22,32,29,.08)}
+ *{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--paper);color:var(--ink);font-family:Pretendard,'Apple SD Gothic Neo',sans-serif}button,input,select{font:inherit}button,a{outline-offset:3px}button{color:inherit}.admin-shell{display:grid;grid-template-columns:212px minmax(0,1fr);grid-template-rows:76px minmax(calc(100vh - 76px),auto);min-height:100vh}.masthead{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--ink);padding:0 28px;background:rgba(244,241,232,.94);position:sticky;top:0;z-index:20;backdrop-filter:blur(16px)}.identity{display:flex;align-items:center;gap:11px;color:inherit;text-decoration:none}.identity img{width:38px;height:38px;border-radius:12px}.identity span{display:grid;line-height:1.1}.identity b{font-size:16px;letter-spacing:-.03em}.identity small{margin-top:6px;font:600 10px/1 ui-monospace,SFMono-Regular,monospace;letter-spacing:.09em;color:var(--muted)}.mast-meta{display:flex;gap:16px;align-items:center;font-size:12px}.mast-meta span{padding:7px 10px;background:var(--ink);color:var(--paper);border-radius:999px}.mast-meta time{font-variant-numeric:tabular-nums;color:var(--muted)}.rail{position:sticky;top:76px;height:calc(100vh - 76px);border-right:1px solid var(--line);padding:24px 14px;display:flex;flex-direction:column;gap:4px}.rail button{border:0;background:transparent;padding:13px 12px;text-align:left;border-radius:8px;cursor:pointer;font-weight:700;letter-spacing:-.02em}.rail button span{font:600 10px/1 ui-monospace,monospace;color:#89908d;margin-right:10px}.rail button:hover{background:#e9e6dd}.rail button.active{background:var(--ink);color:var(--paper)}.rail button.active span{color:var(--acid)}.workspace{min-width:0;padding:34px 38px 80px;max-width:1600px;width:100%;margin:0 auto}.view-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:28px}.view-head .eyebrow,.eyebrow{font:700 10px/1 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--teal)}.view-head h1{font-size:clamp(28px,3vw,46px);letter-spacing:-.055em;line-height:.95;margin:11px 0 8px}.view-head p{margin:0;color:var(--muted);font-size:13px}.period{display:flex;align-items:center;gap:4px;border:1px solid var(--line);padding:4px;background:var(--white);border-radius:9px}.period button{border:0;background:transparent;padding:7px 10px;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer}.period button.active{background:var(--ink);color:var(--paper)}.metric-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin-bottom:22px}.metric{background:var(--white);padding:20px;min-height:126px;display:flex;flex-direction:column;justify-content:space-between}.metric span{font-size:12px;color:var(--muted)}.metric strong{font-size:34px;line-height:1;letter-spacing:-.05em;font-variant-numeric:tabular-nums}.metric small{font-size:11px;color:var(--muted)}.metric.alert strong{color:var(--red)}.metric.unknown{background:#efece3}.section-grid{display:grid;grid-template-columns:1.35fr 1fr;gap:18px}.panel{background:var(--white);border:1px solid var(--line);box-shadow:0 1px 0 rgba(0,0,0,.02);min-width:0}.panel-head{display:flex;justify-content:space-between;align-items:start;padding:18px 20px;border-bottom:1px solid var(--line);gap:14px}.panel-head h2{margin:0;font-size:16px;letter-spacing:-.03em}.panel-head p{margin:5px 0 0;font-size:11px;color:var(--muted)}.panel-body{padding:20px}.provider-row,.definition-row{display:grid;grid-template-columns:minmax(120px,1fr) auto;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid #e7e4dc}.provider-row:last-child,.definition-row:last-child{border-bottom:0}.provider-name{display:grid;gap:4px}.provider-name small,.definition-row small{color:var(--muted)}.badge{display:inline-flex;width:max-content;align-items:center;gap:6px;border-radius:999px;padding:5px 8px;background:#e8e6de;font-size:11px;font-weight:750}.badge.ok{background:var(--teal-soft);color:#075c54}.badge.fail{background:var(--red-soft);color:var(--red)}.badge.warn{background:#f6e9cb;color:#704607}.badge.ambiguous{background:#272f2c;color:var(--acid)}.badge::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}.table-wrap{overflow-x:auto;max-width:100%}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}th{padding:10px 12px;text-align:left;font:650 10px/1 ui-monospace,monospace;letter-spacing:.06em;color:var(--muted);background:#eeece5;border-bottom:1px solid var(--line)}td{padding:12px;border-bottom:1px solid #e7e4dc;vertical-align:top}tbody tr[data-open]{cursor:pointer}tbody tr[data-open]:hover{background:#f0eee6}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px}.subtle{color:var(--muted)}.strong{font-weight:750}.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}.toolbar input,.toolbar select{background:var(--white);border:1px solid var(--line);border-radius:7px;padding:8px 10px;font-size:12px;min-width:150px}.toolbar input{flex:1}.button{border:1px solid var(--ink);background:var(--ink);color:var(--paper);padding:8px 12px;border-radius:7px;font-weight:700;font-size:12px;cursor:pointer}.button.quiet,.quiet{background:transparent;color:var(--ink);border:1px solid var(--line)}.button.danger,.danger{background:var(--red);border:1px solid var(--red);color:white}.pagination{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:14px 18px}.pagination button{border:1px solid var(--line);background:var(--white);border-radius:6px;padding:7px 10px;cursor:pointer}.pagination button:disabled{opacity:.35;cursor:not-allowed}.pagination span{font-size:11px;color:var(--muted)}.empty,.error,.loading{padding:46px 24px;text-align:center;color:var(--muted)}.empty b,.error b{display:block;color:var(--ink);font-size:16px;margin-bottom:7px}.error b{color:var(--red)}.loading .pulse,.gate-card .pulse{width:10px;height:10px;border-radius:50%;background:var(--teal);margin:0 auto 15px;animation:pulse 1s infinite}.gate-card{max-width:460px;margin:14vh auto;padding:44px;text-align:center;border:1px solid var(--line);background:var(--white);box-shadow:var(--shadow)}.gate-card h1{letter-spacing:-.04em}.gate-card p{color:var(--muted)}.gate-card a{display:inline-block;margin-top:10px;color:var(--teal);font-weight:700}@keyframes pulse{50%{transform:scale(1.7);opacity:.35}}.chart{padding:18px 18px 8px}.chart svg{display:block;width:100%;height:170px;overflow:visible}.chart polyline{fill:none;stroke:var(--teal);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.chart .area{fill:rgba(8,124,113,.09);stroke:none}.chart-labels{display:flex;justify-content:space-between;font:10px/1 ui-monospace,monospace;color:var(--muted);margin-top:4px}.legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:13px}.funnel{display:grid;gap:8px}.funnel-step{display:grid;grid-template-columns:140px minmax(80px,1fr) 70px;align-items:center;gap:10px}.funnel-bar{height:26px;background:#e6e4db;position:relative}.funnel-bar i{display:block;height:100%;background:var(--teal)}.funnel-step strong{text-align:right;font-variant-numeric:tabular-nums}.source-list{display:grid;gap:9px}.source-row{display:grid;grid-template-columns:120px 1fr 56px;gap:10px;align-items:center}.source-row i{display:block;height:8px;background:var(--acid);border:1px solid var(--ink)}.callout{border-left:3px solid var(--teal);padding:10px 13px;background:#e9eee9;color:#44504c;font-size:12px;line-height:1.55;margin-bottom:18px}.callout.warn{border-color:var(--amber);background:#f4ead5}.tabs{display:flex;gap:4px;margin-bottom:14px}.tabs button{border:1px solid var(--line);background:transparent;padding:8px 11px;cursor:pointer;border-radius:7px;font-weight:700}.tabs button.active{background:var(--ink);color:var(--paper)}.drawer{position:fixed;right:0;top:76px;bottom:0;width:min(620px,calc(100vw - 212px));background:var(--paper);border-left:1px solid var(--ink);box-shadow:-24px 0 60px rgba(0,0,0,.12);z-index:15;overflow:auto;padding:25px}.drawer-head{display:flex;justify-content:space-between;align-items:start;gap:15px;margin-bottom:18px}.drawer h2{margin:8px 0 4px;font-size:26px;letter-spacing:-.04em}.drawer-close{border:1px solid var(--line);background:var(--white);width:34px;height:34px;border-radius:50%;cursor:pointer}.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}.detail-card{padding:14px;background:var(--white);border:1px solid var(--line);min-width:0}.detail-card span{display:block;color:var(--muted);font-size:10px;margin-bottom:7px}.detail-card strong,.detail-card p{word-break:break-word;margin:0}.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.photos figure{margin:0;background:var(--white);border:1px solid var(--line)}.photos img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}.photos figcaption{padding:8px;font-size:11px}.section-copy{background:var(--white);border:1px solid var(--line);padding:14px;margin:8px 0}.section-copy h4{margin:0 0 6px}.section-copy p{margin:0;color:#414a47;line-height:1.55}.drawer-actions{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}.toast{position:fixed;z-index:50;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:12px 16px;border-radius:8px;font-size:12px;box-shadow:var(--shadow)}dialog{border:0;padding:0;background:transparent}dialog::backdrop{background:rgba(23,32,29,.56)}.dialog-card{width:min(460px,calc(100vw - 32px));background:var(--paper);border:1px solid var(--ink);padding:28px;box-shadow:var(--shadow)}.dialog-card h2{font-size:24px;letter-spacing:-.04em}.dialog-card p{line-height:1.55;color:var(--muted)}.dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:24px}.dialog-actions button{padding:10px 14px;border-radius:7px;font-weight:750;cursor:pointer}.state-strip{display:flex;gap:10px;flex-wrap:wrap}.state-strip .badge{border-radius:6px}.split{display:grid;grid-template-columns:1fr 1fr;gap:18px}.mobile-label{display:none}
+ @media(max-width:920px){.admin-shell{grid-template-columns:1fr;grid-template-rows:64px auto}.masthead{padding:0 16px}.rail{position:sticky;top:64px;height:auto;z-index:10;display:flex;flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px;background:var(--paper)}.rail button{white-space:nowrap;padding:10px}.rail button span{display:none}.workspace{padding:24px 18px 70px}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.section-grid,.split{grid-template-columns:1fr}.drawer{top:64px;width:100vw}.mast-meta time{display:none}}
+ @media(max-width:520px){.identity small{display:none}.mast-meta{gap:6px}.mast-meta span{font-size:10px}.view-head{display:block}.period{width:max-content;margin-top:16px}.metric{padding:14px;min-height:108px}.metric strong{font-size:28px}.panel-head{padding:15px}.panel-body{padding:15px}.funnel-step{grid-template-columns:96px 1fr 52px;font-size:11px}.source-row{grid-template-columns:82px 1fr 48px}.detail-grid,.photos{grid-template-columns:1fr}.toolbar input,.toolbar select{min-width:0;max-width:100%}.workspace{overflow:hidden}.drawer{padding:18px}.desktop-only{display:none}}
+ @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}.pulse{animation:none!important}}
+ .definition-row>span{display:grid;gap:4px}
++.row-link{border:0;background:transparent;color:var(--teal);padding:2px 0;text-align:left;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;cursor:pointer}.row-link:hover{color:var(--ink)}.button:disabled,[data-mutation]:disabled{opacity:.45;cursor:wait}.mutation-status{margin:0 0 16px;padding:10px 12px;background:var(--teal-soft);color:#075c54;font-size:12px}.mutation-status.fail{background:var(--red-soft);color:var(--red)}
+--- a/public/admin.js
++++ b/public/admin.js
+@@ -1,14 +1,14 @@
+ (() => {
+   'use strict';
+   const root=document.getElementById('admin-app'),toast=document.getElementById('toast'),dialog=document.getElementById('confirm-dialog');
+   const core=window.HairAdminCore;
+-  const state={view:'overview',days:7,pages:{jobs:1,analyses:1,requests:1,users:1,memberAnalyses:1},filters:{jobs:'',analyses:'',requests:''},operationTab:'analyses',detail:null,member:null,action:null,mediaTimer:null,mediaRetried:false};
+-  const viewGate=core.createRequestGate(),detailGate=core.createRequestGate();
++  const state={view:'overview',days:7,pages:{jobs:1,analyses:1,requests:1,users:1,memberAnalyses:1},filters:{jobs:'',analyses:'',requests:''},operationTab:'analyses',detail:null,member:null,action:null,mediaRetried:false};
++  const viewGate=core.createRequestGate(),detailGate=core.createRequestGate(),selection=core.createSelectionController(),adminState=core.createAdminStateController();
+   const e=core.escapeHtml;
+   const titleMap={overview:['OPERATIONS / KST','오늘 서비스가 어디까지 왔는지'],ai:['AI LEDGER / ESTIMATE','AI 사용량과 비용'],acquisition:['AMPLITUDE / PRODUCTION','유입과 24시간 전환'],operations:['QUEUE + RECORDS','분석과 작업'],members:['SUPABASE AUTH','가입 회원'],storage:['PROJECT BUCKET','Storage']};
+   const statusClass=value=>['ready','done','succeeded','sent','ok'].includes(value)?'ok':['failed','error'].includes(value)?'fail':value==='ambiguous'?'ambiguous':['pending','running','response_received'].includes(value)?'warn':'';
+ 
+   async function api(path,options={}){
+     const response=await fetch(path,{credentials:'same-origin',...options});
+     if(response.status===204)return null;
+     const payload=await response.json().catch(()=>null);
+@@ -57,55 +57,83 @@
+     const ingestion=d.ingestion;
+     setContent(`${head('acquisition',`조회 날짜 ${e(d.from||'—')} ~ ${e(d.to||'—')} · 날짜 선택 ${e(d.dateSelectionTimezone||'알 수 없음')} · 프로젝트 TZ ${e(d.timezone||'알 수 없음')}`)}<div class="callout">Amplitude 프로젝트 시간대는 ${e(d.timezone||'알 수 없음')}이며, 요청 날짜 경계는 ${e(d.dateSelectionTimezone||'알 수 없음')}입니다. 아래 집계를 KST 운영 지표와 섞지 않습니다. production 이벤트만 표시합니다.</div>
+       <section class="panel"><header class="panel-head"><div><h2>일별 방문 고유 사용자</h2><p>landing_view · 일별 수와 기간 고유 수는 다른 단위</p></div>${badge(d.visitors?.status||d.status)}</header>${visitorChart}</section>
+       <div class="split" style="margin-top:18px"><section class="panel"><header class="panel-head"><div><h2>순서형 24시간 퍼널</h2><p>각 값은 첫 단계 cohort 대비 · 이전 단계 전환은 별도</p></div>${badge(d.funnel?.status||d.status)}</header>${funnel}</section><section class="panel"><header class="panel-head"><div><h2>유입 소스</h2><p>landing_view utm_source 고유 사용자 · 소스 간 중복 가능</p></div>${badge(d.sources?.status||d.status)}</header>${sourceView}</section></div>
+       <section class="panel" style="margin-top:18px"><header class="panel-head"><div><h2>전송 상태</h2><p>공유 시도는 전송 완료를 뜻하지 않습니다. 이벤트 원장 보관 30일.</p></div><div>${links}</div></header>${ingestion?`<div class="panel-body state-strip">${Object.entries(ingestion.counts||{}).map(([k,v])=>badge(k,`${k} ${core.number(v)}`)).join('')} ${ingestion.configured?badge('warn',ingestion.queryConfigured?'수집·조회 설정됨':'수집만 설정됨'):badge('failed','설정 없음')} ${ingestion.lastError?badge('failed',`최근 오류 ${ingestion.lastError}`):''}</div>`:empty('연결 정보 없음',d.status==='demo_disabled'?'데모에서는 실제 Amplitude로 전송하지 않아요.':'Amplitude가 설정되지 않았어요.')}</section>`);
+   }
+ 
+   async function loadOperations(token){const key=state.operationTab,endpoint=key==='jobs'?'jobs':'analyses',page=state.pages[key],filter=state.filters[key];const d=await api(`/api/admin/${endpoint}?page=${page}&limit=20${filter?`&status=${filter}`:''}`,{signal:token.signal});if(!viewGate.current(token))return;
+-    const isJobs=key==='jobs';const rows=(d.items||[]).map(item=>isJobs?`<tr><td class="mono">${e(item.id)}</td><td class="mono">${e(item.analysisId)}</td><td>${e(item.kind)}</td><td>${badge(item.status)}</td><td>${core.number(item.attempts)}</td><td>${e(core.date(item.lastProcessedAt))}</td><td>${e(item.error||'—')}</td></tr>`:`<tr data-open="analysis" data-id="${e(item.id)}"><td class="mono">${e(item.id)}</td><td class="mono">${e(item.userId||'게스트')}</td><td>${badge(item.status)}</td><td>${core.number(item.photoCount)}</td><td>${item.hasReport?'있음':'없음'}</td><td>${e(core.date(item.createdAt))}</td><td>${e(core.date(item.expiresAt))}</td></tr>`);
++    const isJobs=key==='jobs';const rows=(d.items||[]).map(item=>isJobs?`<tr><td class="mono">${e(item.id)}</td><td class="mono">${e(item.analysisId)}</td><td>${e(item.kind)}</td><td>${badge(item.status)}</td><td>${core.number(item.attempts)}</td><td>${e(core.date(item.lastProcessedAt))}</td><td>${e(item.error||'—')}</td></tr>`:`<tr><td><button class="row-link mono" data-open="analysis" data-id="${e(item.id)}" aria-label="${e(core.date(item.createdAt,{withTime:false}))} 분석 ${e(item.id)} 저장 결과 보기">${e(item.id)}</button></td><td class="mono">${e(item.userId||'게스트')}</td><td>${badge(item.status)}</td><td>${core.number(item.photoCount)}</td><td>${item.hasReport?'있음':'없음'}</td><td>${e(core.date(item.createdAt))}</td><td>${e(core.date(item.expiresAt))}</td></tr>`);
+     const statuses=isJobs?['pending','running','done','failed','cancelled']:['collecting','analyzing','awaiting_answers','ready','retake','failed'];
+     setContent(`${head('operations','저장 기록과 처리 큐를 페이지 단위로 확인합니다.')}<div class="tabs"><button data-operation-tab="analyses" class="${!isJobs?'active':''}">분석 기록</button><button data-operation-tab="jobs" class="${isJobs?'active':''}">작업 큐</button></div><section class="panel"><header class="panel-head"><div><h2>${isJobs?'작업 목록':'분석 목록'}</h2><p>${isJobs?'원시 공급자 오류와 stack은 표시하지 않습니다.':'행을 선택하면 저장된 결과를 그대로 읽습니다. 재분석하지 않습니다.'}</p></div><select data-filter="${key}" aria-label="상태 필터"><option value="">전체 상태</option>${statuses.map(v=>`<option value="${v}" ${filter===v?'selected':''}>${core.label(v)}</option>`).join('')}</select></header>${table(isJobs?['작업 ID','분석 ID','종류','상태','시도','최근 처리','안전 오류']:['분석 ID','회원','상태','사진','보고서','생성','만료'],rows)}${pagination(key,d)}</section>`);
+   }
+ 
+-  async function loadMembers(token){const d=await api(`/api/admin/users?page=${state.pages.users}&limit=20`,{signal:token.signal});if(!viewGate.current(token))return;const rows=(d.items||[]).map(u=>`<tr data-open="member" data-id="${e(u.id)}"><td class="mono">${e(u.id)}</td><td>${e(u.email||'제공 안 됨')}</td><td>${e(u.provider||'알 수 없음')}</td><td>${e(core.date(u.createdAt))}</td><td>${e(core.date(u.lastSignIn))}</td></tr>`);setContent(`${head('members',`${e(d.source||'Auth')} 페이지 목록 · 분석이 없는 계정도 포함`)}<div class="callout">서버의 Supabase Auth 페이지 목록입니다. UUID로만 정확 조회할 수 있으며, 현재 페이지 이메일 표시는 전체 검색 기능이 아닙니다.</div><section class="panel"><header class="panel-head"><div><h2>회원 목록</h2><p>행을 선택하면 회원 정보와 날짜별 저장 분석을 봅니다.</p></div><form class="toolbar" data-form="user-lookup"><input name="userId" required pattern="[0-9a-fA-F-]{36}" placeholder="정확한 회원 UUID" aria-label="회원 UUID"><button class="button">UUID 조회</button></form></header>${table(['UUID','이메일','제공자','가입','최근 로그인'],rows,'가입 회원이 없어요.')}${pagination('users',d)}</section>`);}
++  async function loadMembers(token){const d=await api(`/api/admin/users?page=${state.pages.users}&limit=20`,{signal:token.signal});if(!viewGate.current(token))return;const rows=(d.items||[]).map(u=>`<tr><td><button class="row-link mono" data-open="member" data-id="${e(u.id)}" aria-label="회원 ${e(u.email||u.id)} 상세 보기">${e(u.id)}</button></td><td>${e(u.email||'제공 안 됨')}</td><td>${e(u.provider||'알 수 없음')}</td><td>${e(core.date(u.createdAt))}</td><td>${e(core.date(u.lastSignIn))}</td></tr>`);setContent(`${head('members',`${e(d.source||'Auth')} 페이지 목록 · 분석이 없는 계정도 포함`)}<div class="callout">서버의 Supabase Auth 페이지 목록입니다. UUID로만 정확 조회할 수 있으며, 현재 페이지 이메일 표시는 전체 검색 기능이 아닙니다.</div><section class="panel"><header class="panel-head"><div><h2>회원 목록</h2><p>UUID 버튼을 선택하면 회원 정보와 날짜별 저장 분석을 봅니다.</p></div><form class="toolbar" data-form="user-lookup"><input name="userId" required pattern="[0-9a-fA-F-]{36}" placeholder="정확한 회원 UUID" aria-label="회원 UUID"><button class="button">UUID 조회</button></form></header>${table(['UUID','이메일','제공자','가입','최근 로그인'],rows,'가입 회원이 없어요.')}${pagination('users',d)}</section>`);}
+   async function loadStorage(token){const d=await api(`/api/admin/overview?days=${state.days}`,{signal:token.signal});if(!viewGate.current(token))return;setContent(`${head('storage','Supabase의 이 프로젝트 bucket 실제 객체 스냅샷')}<div class="callout">조직 Free 요금제의 남은 용량이 아닙니다. 이 서비스 프로젝트 bucket에서 집계한 현재 객체 수와 실제 bytes입니다.</div><section class="metric-grid">${metric('저장 객체',core.number(d.storage?.objectCount),'project bucket')}${metric('실제 저장량',core.bytes(d.storage?.bytes),'storage metadata bytes')}${metric('만료 객체',core.number(d.storage?.expiredObjects),'정리 대상')}${metric('삭제 처리 대기',core.number(d.expiry?.deletionPending),'접근 차단과 물리 삭제는 별도')}</section><section class="panel"><header class="panel-head"><div><h2>보관 상태</h2><p>분석과 미디어는 생성 시점 기준 30일 보관 정책</p></div></header><div class="panel-body"><div class="definition-row"><span>만료 분석</span><b>${core.number(d.expiry?.expiredAnalyses)}</b></div><div class="definition-row"><span>삭제 대기<small>접근은 차단됐어도 파일 정리가 진행 중일 수 있음</small></span><b>${core.number(d.expiry?.deletionPending)}</b></div><div class="definition-row"><span>현재 활성 기록</span><b>${core.number(d.records)}</b></div></div></section>`);}
+ 
+   const loaders={overview:loadOverview,ai:loadAi,acquisition:loadAcquisition,operations:loadOperations,members:loadMembers,storage:loadStorage};
+-  async function navigate(view=state.view){state.view=view;document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===view));closeDetail();loading(view);const token=viewGate.begin();try{await loaders[view](token);}catch(error){if(error.name!=='AbortError'&&viewGate.current(token))failed(view,error);}}
++  async function navigate(view=state.view){if(!adminState.canOperate())return;state.view=view;document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===view));closeDetail();loading(view);const token=viewGate.begin();try{await loaders[view](token);}catch(error){if(error.name!=='AbortError'&&viewGate.current(token))failed(view,error);}}
+ 
+-  function closeDetail(){detailGate.cancel();clearTimeout(state.mediaTimer);state.mediaTimer=null;state.detail=null;state.member=null;document.querySelector('.drawer')?.remove();}
++  function closeDetail(){detailGate.cancel();selection.clear();state.detail=null;state.member=null;document.querySelector('.drawer')?.remove();}
+   function detailShell(title,kicker,body){document.querySelector('.drawer')?.remove();const aside=document.createElement('aside');aside.className='drawer';aside.setAttribute('aria-label',title);aside.innerHTML=`<header class="drawer-head"><div><span class="eyebrow">${e(kicker)}</span><h2>${e(title)}</h2></div><button class="drawer-close" data-action="close-detail" aria-label="상세 닫기">×</button></header>${body}`;document.body.appendChild(aside);return aside;}
+   function allMedia(a){return [...(a.photos||[]).flatMap(p=>[p.url,p.thumbnailUrl]),a.report?.character?.url].filter(Boolean);}
+-  function scheduleDetailMedia(a){clearTimeout(state.mediaTimer);const delay=core.mediaRefreshDelay(allMedia(a));if(delay===null)return;state.mediaTimer=setTimeout(()=>openAnalysis(a.id,{refresh:true}),Math.min(delay,50000));}
++  function scheduleDetailMedia(a,selectionToken){const delay=core.mediaRefreshDelay(allMedia(a));if(delay===null)return;selection.schedule('analysis',a.id,selectionToken,Math.min(delay,50000),()=>openAnalysis(a.id,{refresh:true}));}
+   async function openAnalysis(id,{refresh=false}={}){
++    if(!adminState.canOperate())return;
++    const currentSelection=selection.snapshot();
++    if(refresh&&(currentSelection.current?.kind!=='analysis'||currentSelection.current.id!==id))return;
++    if(!refresh){state.detail=null;state.member=null;}
++    const selectionToken=refresh?currentSelection.generation:selection.select('analysis',id);
+     const token=detailGate.begin();
+     if(!refresh) detailShell('저장 결과','PRIVATE RESULT','<div class="loading"><div class="pulse"></div>저장 결과를 불러오고 있어요.</div>');
+     try{
+       const d=await api(`/api/admin/analyses/${id}`,{signal:token.signal});
+-      if(!detailGate.current(token))return;
++      if(!detailGate.current(token)||!selection.isCurrent('analysis',id,selectionToken))return;
+       state.detail=d.analysis;if(!refresh)state.mediaRetried=false;
+       const a=d.analysis;
+       const answers=a.answers?Object.entries(a.answers).map(([k,v])=>`<div class="definition-row"><span>${e(core.ANSWER_LABELS[k]||k)}</span><b>${e(core.valueLabel(v))}</b></div>`).join(''):empty('답변 없음','저장된 답변이 없습니다.');
+       const photos=(a.photos||[]).map(p=>`<figure><img src="${e(p.url)}" alt="저장된 ${e(core.valueLabel(p.part))} 사진" data-private-media><figcaption>${e(core.valueLabel(p.part))} · 만료 URL 자동 갱신</figcaption></figure>`).join('');
+       const report=a.report;
+       const reportView=report?`<div class="detail-grid"><div class="detail-card"><span>사진 지수</span><strong>${report.score===null?'판단 보류':`${e(report.score)}%`}</strong></div><div class="detail-card"><span>예상 나이</span><strong>${e(report.expectedAgeLabel??'없음')}</strong></div></div><div class="section-copy"><h4>저장 총평</h4><p>${e(report.roast||'없음')}</p></div>${(report.sections||[]).map(s=>`<div class="section-copy"><h4>${e(s.title)}</h4><p>${e(s.body)}</p></div>`).join('')}${report.character?.url?`<div class="photos"><figure><img src="${e(report.character.url)}" alt="저장된 가상 인물" data-private-media><figcaption>${e(report.character.copy||'가상 인물')}</figcaption></figure></div>`:`<div class="callout">가상 인물 상태: ${e(core.label(report.character?.status||'없음'))} · 저장 결과를 새로 생성하지 않습니다.</div>`}`:empty('보고서 없음','아직 저장된 결과 보고서가 없습니다.');
+       const aside=detailShell(core.date(a.createdAt,{withTime:false}),'STORED / NO REGEN',`<div class="detail-grid"><div class="detail-card"><span>분석 ID</span><strong class="mono">${e(a.id)}</strong></div><div class="detail-card"><span>회원</span><strong class="mono">${e(a.userId||'게스트')}</strong></div><div class="detail-card"><span>상태</span>${badge(a.status)}</div><div class="detail-card"><span>기록 메모</span><strong>${e(a.note?core.valueLabel(a.note):'메모 없음')}</strong></div><div class="detail-card"><span>만료</span><strong>${e(core.date(a.expiresAt))}</strong></div></div><div class="drawer-actions"><button class="button quiet" data-mutation="share">공유 중단</button><button class="button danger" data-mutation="delete">기록 삭제</button></div><section class="panel"><header class="panel-head"><h2>사진</h2></header><div class="panel-body photos">${photos||'<p class="subtle">저장 사진 없음</p>'}</div></section><section class="panel" style="margin-top:12px"><header class="panel-head"><h2>답변</h2></header><div class="panel-body">${answers}</div></section><section style="margin-top:12px">${reportView}</section><p class="subtle mono">AUDIT ${e(d.auditId)}</p>`);
+-      aside.querySelectorAll('[data-private-media]').forEach(img=>img.addEventListener('error',()=>{if(!state.mediaRetried&&state.detail?.id===id){state.mediaRetried=true;openAnalysis(id,{refresh:true});}}));
+-      scheduleDetailMedia(a);
++      aside.querySelectorAll('[data-private-media]').forEach(img=>img.addEventListener('error',()=>{if(!state.mediaRetried&&selection.isCurrent('analysis',id,selectionToken)){state.mediaRetried=true;openAnalysis(id,{refresh:true});}}));
++      scheduleDetailMedia(a,selectionToken);
+     }catch(error){
+       if(error.name==='AbortError'||!detailGate.current(token))return;
+       if(refresh&&error.status===404){closeDetail();showToast('삭제·만료·권한 변경으로 private 결과 접근이 끝났어요.');return;}
+       detailShell('결과 조회 실패','PRIVATE RESULT',`<div class="error"><b>${e(core.errorMessage(error))}</b><button class="button" data-open="analysis" data-id="${e(id)}">다시 시도</button></div>`);
+     }
+   }
+-  async function openMember(id,page=1){const token=detailGate.begin();detailShell('회원 상세','AUTH MEMBER','<div class="loading"><div class="pulse"></div>회원을 불러오고 있어요.</div>');try{const d=await api(`/api/admin/users/${id}?page=${page}&limit=20`,{signal:token.signal});if(!detailGate.current(token))return;state.member=d.user;state.pages.memberAnalyses=page;const rows=(d.analyses.items||[]).map(a=>`<tr data-open="analysis" data-id="${e(a.id)}"><td>${e(core.date(a.createdAt,{withTime:false}))}</td><td>${badge(a.status)}</td><td class="mono">${e(a.id)}</td></tr>`);detailShell(d.user.email||'이메일 미제공','AUTH MEMBER',`<div class="detail-grid"><div class="detail-card"><span>UUID</span><strong class="mono">${e(d.user.id)}</strong></div><div class="detail-card"><span>로그인 제공자</span><strong>${e(d.user.provider||'알 수 없음')}</strong></div><div class="detail-card"><span>가입</span><strong>${e(core.date(d.user.createdAt))}</strong></div><div class="detail-card"><span>최근 로그인</span><strong>${e(core.date(d.user.lastSignIn))}</strong></div></div><section class="panel"><header class="panel-head"><div><h2>날짜별 분석</h2><p>${e(core.pageState(d.analyses).scope)}</p></div></header>${table(['날짜','상태','분석 ID'],rows,'분석 기록이 없는 가입 회원입니다.')}${pagination('memberAnalyses',d.analyses)}</section><p class="subtle mono">AUDIT ${e(d.auditId)}</p>`);}catch(error){if(error.name!=='AbortError'&&detailGate.current(token))detailShell('회원 조회 실패','AUTH MEMBER',`<div class="error"><b>${e(core.errorMessage(error))}</b></div>`);}}
+-  function askMutation(kind){const data=core.confirmation(kind,state.detail);if(!data)return;state.action=data;document.getElementById('confirm-title').textContent=data.title;document.getElementById('confirm-message').textContent=data.message;document.getElementById('confirm-button').textContent=data.confirm;dialog.showModal();}
+-  async function runMutation(){const action=state.action;state.action=null;if(!action)return;const button=document.getElementById('confirm-button');button.disabled=true;try{const path=`/api/admin/analyses/${action.id}${action.kind==='share'?'/share':''}`;const result=await api(path,{method:'DELETE'});if(action.kind==='delete'){closeDetail();showToast(result.accessBlocked?'접근을 차단했어요. 실제 파일 정리는 대기 중입니다.':'삭제 요청을 처리했어요.');await navigate();}else{showToast('공유 접근을 중단했어요. 저장 결과는 유지됩니다.');if(state.detail?.id===action.id)await openAnalysis(action.id,{refresh:true});}}catch(error){showToast(core.errorMessage(error));}finally{button.disabled=false;}}
++  async function openMember(id,page=1){if(!adminState.canOperate())return;state.detail=null;state.member=null;const selectionToken=selection.select('member',id),token=detailGate.begin();detailShell('회원 상세','AUTH MEMBER','<div class="loading"><div class="pulse"></div>회원을 불러오고 있어요.</div>');try{const d=await api(`/api/admin/users/${id}?page=${page}&limit=20`,{signal:token.signal});if(!detailGate.current(token)||!selection.isCurrent('member',id,selectionToken))return;state.member=d.user;state.pages.memberAnalyses=page;const rows=(d.analyses.items||[]).map(a=>`<tr><td><button class="row-link" data-open="analysis" data-id="${e(a.id)}" aria-label="${e(core.date(a.createdAt,{withTime:false}))} 분석 ${e(a.id)} 저장 결과 보기">${e(core.date(a.createdAt,{withTime:false}))}</button></td><td>${badge(a.status)}</td><td class="mono">${e(a.id)}</td></tr>`);detailShell(d.user.email||'이메일 미제공','AUTH MEMBER',`<div class="detail-grid"><div class="detail-card"><span>UUID</span><strong class="mono">${e(d.user.id)}</strong></div><div class="detail-card"><span>로그인 제공자</span><strong>${e(d.user.provider||'알 수 없음')}</strong></div><div class="detail-card"><span>가입</span><strong>${e(core.date(d.user.createdAt))}</strong></div><div class="detail-card"><span>최근 로그인</span><strong>${e(core.date(d.user.lastSignIn))}</strong></div></div><section class="panel"><header class="panel-head"><div><h2>날짜별 분석</h2><p>${e(core.pageState(d.analyses).scope)}</p></div></header>${table(['날짜','상태','분석 ID'],rows,'분석 기록이 없는 가입 회원입니다.')}${pagination('memberAnalyses',d.analyses)}</section><p class="subtle mono">AUDIT ${e(d.auditId)}</p>`);}catch(error){if(error.name!=='AbortError'&&detailGate.current(token)&&selection.isCurrent('member',id,selectionToken))detailShell('회원 조회 실패','AUTH MEMBER',`<div class="error"><b>${e(core.errorMessage(error))}</b></div>`);}}
++  function setMutationStatus(message,pending){const drawer=document.querySelector('.drawer');if(!drawer)return;drawer.setAttribute('aria-busy',String(pending));drawer.querySelectorAll('[data-mutation]').forEach(button=>button.disabled=pending);let status=drawer.querySelector('[data-mutation-status]');if(!status){status=document.createElement('p');status.dataset.mutationStatus='';status.className='mutation-status';status.setAttribute('role','status');drawer.querySelector('.drawer-actions')?.after(status);}status.textContent=message;status.classList.toggle('fail',!pending);}
++  function askMutation(kind){if(!adminState.canOperate()||adminState.snapshot().mutation)return;const data=core.confirmation(kind,state.detail);if(!data)return;state.action=data;document.getElementById('confirm-title').textContent=data.title;document.getElementById('confirm-message').textContent=data.message;document.getElementById('confirm-button').textContent=data.confirm;dialog.showModal();}
++  async function runMutation(){const action=state.action;state.action=null;if(!action||!adminState.beginMutation(action))return;selection.cancelScheduled();setMutationStatus(action.kind==='delete'?'접근 차단과 삭제를 요청하고 있어요.':'공유 접근을 중단하고 있어요.',true);try{const request=core.mutationRequest(action,true),result=await api(request.path,{method:request.method});adminState.finishMutation();if(action.kind==='delete'){if(state.detail?.id===action.id)closeDetail();showToast(result.accessBlocked?'접근을 차단했어요. 실제 파일 정리는 대기 중입니다.':'삭제 요청을 처리했어요.');if(state.view==='operations')await navigate();}else{showToast('공유 접근을 중단했어요. 저장 결과는 유지됩니다.');if(state.detail?.id===action.id)await openAnalysis(action.id,{refresh:true});}}catch(error){adminState.finishMutation();const message=core.errorMessage(error);setMutationStatus(`처리 실패 · ${message}`,false);showToast(message);}}
+ 
+-  document.addEventListener('click',event=>{const view=event.target.closest('[data-view]');if(view){navigate(view.dataset.view);return;}const days=event.target.closest('[data-days]');if(days){state.days=Number(days.dataset.days);state.pages.requests=1;navigate();return;}const retry=event.target.closest('[data-action="retry-view"]');if(retry){navigate();return;}const close=event.target.closest('[data-action="close-detail"]');if(close){closeDetail();return;}const tab=event.target.closest('[data-operation-tab]');if(tab){state.operationTab=tab.dataset.operationTab;navigate();return;}const page=event.target.closest('[data-page-key]');if(page&&!page.disabled){const key=page.dataset.pageKey,next=Number(page.dataset.page);if(key==='memberAnalyses')openMember(state.member.id,next);else{state.pages[key]=next;navigate();}return;}const open=event.target.closest('[data-open]');if(open){open.dataset.open==='analysis'?openAnalysis(open.dataset.id):openMember(open.dataset.id);return;}const mutation=event.target.closest('[data-mutation]');if(mutation)askMutation(mutation.dataset.mutation);});
+-  document.addEventListener('change',event=>{const filter=event.target.closest('[data-filter]');if(filter){state.filters[filter.dataset.filter]=filter.value;state.pages[filter.dataset.filter]=1;navigate();}});
+-  document.addEventListener('submit',event=>{if(event.target.dataset.form==='user-lookup'){event.preventDefault();const id=new FormData(event.target).get('userId');openMember(String(id).trim());}});
++  document.addEventListener('click',event=>{
++    const retrySession=event.target.closest('[data-action="retry-session"]');if(retrySession){verifySession();return;}
++    const view=event.target.closest('[data-view]');if(view){navigate(view.dataset.view);return;}
++    const days=event.target.closest('[data-days]');if(days){if(!adminState.canOperate())return;state.days=Number(days.dataset.days);state.pages.requests=1;navigate();return;}
++    const retry=event.target.closest('[data-action="retry-view"]');if(retry){navigate();return;}
++    const close=event.target.closest('[data-action="close-detail"]');if(close){closeDetail();return;}
++    const tab=event.target.closest('[data-operation-tab]');if(tab){if(!adminState.canOperate())return;state.operationTab=tab.dataset.operationTab;navigate();return;}
++    const page=event.target.closest('[data-page-key]');if(page&&!page.disabled&&adminState.canOperate()){const key=page.dataset.pageKey,next=Number(page.dataset.page);if(key==='memberAnalyses'&&state.member)openMember(state.member.id,next);else{state.pages[key]=next;navigate();}return;}
++    const open=event.target.closest('[data-open]');if(open){if(!adminState.canOperate())return;open.dataset.open==='analysis'?openAnalysis(open.dataset.id):openMember(open.dataset.id);return;}
++    const mutation=event.target.closest('[data-mutation]');if(mutation)askMutation(mutation.dataset.mutation);
++  });
++  document.addEventListener('change',event=>{const filter=event.target.closest('[data-filter]');if(filter&&adminState.canOperate()){state.filters[filter.dataset.filter]=filter.value;state.pages[filter.dataset.filter]=1;navigate();}});
++  document.addEventListener('submit',event=>{if(event.target.dataset.form==='user-lookup'){event.preventDefault();if(!adminState.canOperate())return;const id=new FormData(event.target).get('userId');openMember(String(id).trim());}});
+   dialog.addEventListener('close',()=>{if(dialog.returnValue==='confirm')runMutation();else state.action=null;dialog.returnValue='';});
+   setInterval(()=>document.getElementById('clock').textContent=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date())+' KST',1000);
+-  (async()=>{try{const session=await api('/api/admin/session');const connection=document.getElementById('connection-state');if(!session.authenticated){connection.textContent='로그인 필요';root.setAttribute('aria-busy','false');root.innerHTML='<section class="gate-card"><span class="eyebrow">PRIVATE OPERATIONS</span><h1>관리자 로그인이 필요해요.</h1><p>운영 데이터는 권한 확인 전 렌더하지 않습니다.</p><a href="/auth/kakao?next=/admin">카카오로 로그인</a></section>';return;}if(!session.admin){connection.textContent='권한 없음';root.setAttribute('aria-busy','false');root.innerHTML='<section class="gate-card"><span class="eyebrow">ACCESS DENIED</span><h1>관리 권한이 없어요.</h1><p>현재 계정은 서비스 이용자이며 운영 데이터에 접근할 수 없습니다.</p><a href="/">서비스로 돌아가기</a></section>';return;}connection.textContent=session.demo?'데모 관리자':'관리자 확인됨';await navigate('overview');}catch(error){document.getElementById('connection-state').textContent='확인 실패';failed('overview',error);}})();
++  async function verifySession(){
++    adminState.beginSession();viewGate.cancel();closeDetail();
++    const connection=document.getElementById('connection-state');connection.textContent='권한 확인 중';
++    root.setAttribute('aria-busy','true');root.innerHTML='<section class="gate-card"><div class="pulse"></div><p>관리자 권한을 확인하고 있어요.</p></section>';
++    try{
++      const session=await api('/api/admin/session'),access=adminState.setSession(session);
++      root.setAttribute('aria-busy','false');
++      if(access==='guest'){connection.textContent='로그인 필요';root.innerHTML='<section class="gate-card"><span class="eyebrow">PRIVATE OPERATIONS</span><h1>관리자 로그인이 필요해요.</h1><p>운영 데이터는 권한 확인 전 렌더하지 않습니다.</p><a href="/auth/kakao?next=/admin">카카오로 로그인</a></section>';return;}
++      if(access==='forbidden'){connection.textContent='권한 없음';root.innerHTML='<section class="gate-card"><span class="eyebrow">ACCESS DENIED</span><h1>관리 권한이 없어요.</h1><p>현재 계정은 서비스 이용자이며 운영 데이터에 접근할 수 없습니다.</p><a href="/">서비스로 돌아가기</a></section>';return;}
++      connection.textContent=session.demo?'데모 관리자':'관리자 확인됨';await navigate('overview');
++    }catch(error){adminState.failSession();connection.textContent='확인 실패';root.setAttribute('aria-busy','false');root.innerHTML=`<section class="gate-card"><span class="eyebrow">SESSION ERROR</span><h1>권한 확인에 실패했어요.</h1><p>${e(core.errorMessage(error))}</p><button class="button" data-action="retry-session">권한 다시 확인</button></section>`;}
++  }
++  verifySession();
+ })();
+--- a/tests/admin-ui/admin-core.test.cjs
++++ b/tests/admin-ui/admin-core.test.cjs
+@@ -26,16 +26,45 @@
+ test('navigation gate rejects stale detail responses and cancelled work', () => {
+   const gate=core.createRequestGate();
+   const old=gate.begin(),current=gate.begin();
+   assert.equal(old.signal.aborted,true);
+   assert.equal(gate.current(old),false);
+   assert.equal(gate.current(current),true);
+   gate.cancel();
+   assert.equal(gate.current(current),false);
++});
++
++test('analysis media timer cannot replace a later member selection', () => {
++  const scheduled=[];
++  const selection=core.createSelectionController({schedule:callback=>{scheduled.push(callback);return callback;},cancelSchedule:()=>{}});
++  const analysisGeneration=selection.select('analysis','analysis-a');
++  let reopened=false;
++  selection.schedule('analysis','analysis-a',analysisGeneration,50_000,()=>{reopened=true;});
++  selection.select('member','member-b');
++  scheduled[0]();
++  assert.equal(reopened,false,'stale timer callback is generation-bound even if cancellation races');
++  assert.deepEqual(selection.snapshot().current,{kind:'member',id:'member-b'});
++});
++
++test('session gate blocks reads and mutations until verified admin, including retry state', () => {
++  const controller=core.createAdminStateController(),action={kind:'delete',id:'analysis-a'};
++  assert.equal(controller.canOperate(),false);
++  assert.equal(controller.beginMutation(action),false);
++  controller.failSession();
++  assert.equal(controller.canOperate(),false);
++  controller.beginSession();
++  controller.setSession({authenticated:true,admin:false});
++  assert.equal(controller.canOperate(),false);
++  controller.beginSession();
++  controller.setSession({authenticated:true,admin:true});
++  assert.equal(controller.canOperate(),true);
++  assert.equal(controller.beginMutation(action),true);
++  assert.equal(controller.beginMutation(action),false,'a visible pending mutation cannot be duplicated');
++  assert.deepEqual(controller.finishMutation(),action);
+ });
+ 
+ test('destructive action requires explicit confirmation and exact target', () => {
+   const target={id:'9d1bc20f-1805-46cb-b8ea-5a0bc94e7d45',createdAt:'2026-09-12T00:00:00Z'};
+   const deletion=core.confirmation('delete',target),share=core.confirmation('share',target);
+   assert.equal(core.mutationRequest(deletion,false),null,'cancel causes no request');
+   assert.deepEqual(core.mutationRequest(deletion,true),{method:'DELETE',path:`/api/admin/analyses/${target.id}`});
+   assert.deepEqual(core.mutationRequest(share,true),{method:'DELETE',path:`/api/admin/analyses/${target.id}/share`});
+@@ -69,16 +98,28 @@
+   }
+   assert.match(source,/participation_clicked/);
+   assert.match(source,/safeAcquisition\(location\.search, document\.referrer\)/);
+   assert.match(source,/method: 'POST', keepalive:true/,'login navigation does not discard its event');
+   assert.match(source,/record_view/);
+   assert.match(source,/report_view/);
+ });
+ 
++test('admin page wires authorization, selection timers, focusable rows, and pending mutation status', () => {
++  const source=fs.readFileSync(path.join(__dirname,'../../public/admin.js'),'utf8');
++  assert.match(source,/if\(!adminState\.canOperate\(\)\)return;state\.view=view/,'navigation is gated before rendering');
++  assert.match(source,/data-action=\\?"retry-session\\?"/,'session failures retry verification, not a data loader');
++  assert.match(source,/selection\.schedule\('analysis',a\.id,selectionToken/);
++  assert.match(source,/selection\.isCurrent\('analysis',id,selectionToken\)/);
++  assert.match(source,/<button class=\\?"row-link/,'table navigation uses native buttons');
++  assert.doesNotMatch(source,/<tr data-open=/,'table rows are not pointer-only controls');
++  assert.match(source,/setMutationStatus\([^;]+true\)/);
++  assert.match(source,/querySelectorAll\('\[data-mutation\]'\).*disabled=pending/);
++});
++
+ test('admin route serves the private shell without embedding operational data', async t => {
+   const [{createApp},{loadConfig},{MemoryStore}]=await Promise.all([
+     import('../../server/app.mjs'),import('../../server/config.mjs'),import('../../server/store.mjs'),
+   ]);
+   const config=loadConfig({DEMO_MODE:'true',APP_URL:'http://localhost:3000',IP_HASH_SECRET:'fixture'});
+   const app=createApp({config,store:new MemoryStore(),providers:{}}),server=app.listen(0);
+   await new Promise(resolve=>server.once('listening',resolve));
+   t.after(()=>new Promise(resolve=>server.close(resolve)));

@@ -1,0 +1,72 @@
+{
+  "checkedAt": "2026-09-12T10:58:51.702Z",
+  "origin": "https://hair-loss-diagnostic.vercel.app",
+  "mode": "public-and-guest",
+  "checks": [
+    {
+      "label": "page /",
+      "status": 200
+    },
+    {
+      "label": "page /admin",
+      "status": 200
+    },
+    {
+      "label": "page /privacy.html",
+      "status": 200
+    },
+    {
+      "label": "page /terms.html",
+      "status": 200
+    },
+    {
+      "label": "public config",
+      "status": 200
+    },
+    {
+      "label": "guest session",
+      "status": 200
+    },
+    {
+      "label": "guest records blocked",
+      "status": 401
+    },
+    {
+      "label": "public admin access classification",
+      "status": 200
+    },
+    {
+      "label": "guest admin data blocked",
+      "status": 401
+    },
+    {
+      "label": "Kakao login redirect",
+      "status": 307
+    },
+    {
+      "label": "private source absent /.env.local",
+      "status": 200,
+      "publicShellOnly": true
+    },
+    {
+      "label": "private source absent /server/config.mjs",
+      "status": 200,
+      "publicShellOnly": true
+    },
+    {
+      "label": "private source absent /docs/PRD.md",
+      "status": 200,
+      "publicShellOnly": true
+    },
+    {
+      "label": "cross-origin mutation denied",
+      "status": 403
+    },
+    {
+      "label": "public queue invocation denied",
+      "status": 404
+    }
+  ],
+  "automaticPaidRetry": false,
+  "status": "passed"
+}

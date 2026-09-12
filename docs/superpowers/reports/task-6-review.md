@@ -1,0 +1,64 @@
+# Task 6 independent spec and quality review
+
+Review date: 2026-09-12. Scope: the Task 6 adapter snapshot in `task-6-review.diff`, its brief and implementation report, with targeted reads of the current implementation and preserved worker/store/SQL contracts. No Git operations, credential reads, cloud operations, paid calls, test reruns or implementation edits were performed. This review writes only this report. Root-owned legal and integration scripts are outside the reviewed diff.
+
+## Verdicts
+
+- **Spec compliance: PASS for the local implementation gate.** The binding durable-state, bounded paid work, photo-before-answers, preview isolation, photo privacy and fail-closed identity contracts are implemented. The accepted daily-cron fallback for a completely missed first send is represented in both code and operations documentation.
+- **Task quality: PASS with one minor coverage note.** No confirmed Critical or Important defect was identified in the Task 6 changes. The implementation may proceed to Root's separately required deployment verification. This is not a claim that deployed queue privacy, delivery, WIF or Linux behavior has passed.
+
+## Critical / Important findings
+
+None identified.
+
+## Contract assessment and evidence
+
+| Contract | Assessment |
+| --- | --- |
+| Supabase remains business state authority | `server/dispatch.mjs:11` reads durable work; `server/dispatch.mjs:57` invokes the existing `runOnce` once. The new SQL semaphore stores only a delivery exclusion token and lease, not another analysis or payment state machine. Existing claim/finish/generation/CAS and request-meter logic are unchanged. |
+| At most one paid job per callback | There is one worker call, with no production `startWorker` invocation. The service-role semaphore has a 310-second lease and owner-token release; contention defers before claiming a business job. Its time-based exclusion depends on the configured 300-second platform limit actually being enforced, a deployment obligation below. |
+| Seal immediately wakes analysis before answers | The existing seal transaction still enqueues analysis without requiring answers. The awaited response wake in `server/app.mjs:25` covers seal, answers, permitted character retry, deletion and standalone events. The updated HTTP test exercises both arrival orders and checks a prompt character continuation after analysis completion. |
+| Committed mutation survives queue outage | `recoverCommitted` makes two bounded send attempts and returns false after failure. Response interception catches dispatch failure without replacing the already committed product response. Durable jobs/events/tombstones are discoverable through `runtime_next_work`; daily cron publishes a reconciliation wake. This implements Root's accepted worst case of waiting until the next daily cron after a missed first send. No separate transactional dispatch outbox is required by that ruling. |
+| Callback interruption / duplicate delivery recovery | A callback must successfully send its recovery wake before drain/work/maintenance. Failure throws before a paid job is claimed. Existing paid-request ledger and ambiguous-request checks govern expired-lease recovery; completed duplicate callbacks can stop without another paid request. Lease release uses token CAS. Short work continuations use fresh keys, avoiding deduplication against the immediately preceding analysis delivery. |
+| Outbox-only work and future delays | Earliest-work lookup includes pending/sending analytics events when analytics is enabled. A due callback drains one batch even without AI work. Future-only work schedules a delayed wake without a worker attempt; an empty result terminates. Persistent uncertain upload tombstones are real future work and intentionally retain hourly reconciliation. |
+| Bounded cleanup and retention | `maintainRuntime` uses explicit limits of 5 analyses, 25 pointers of each kind per analysis, 10 transfers and 5 account deletions, with deadline checks between units. SQL pruning limits affected rows to 100 per statement. A full pointer batch preserves its parent for another callback. Existing `removeObjects` removes photo pointers after storage deletion while retaining ambiguous pending-upload tombstones; these tombstones have no cascading analysis FK. Account retry time is persisted before the external delete call. |
+| Preview cannot access production work or analytics | Runtime initialization, dispatch and WIF all check `VERCEL_ENV=production` and reject demo mode. The guard runs before store/provider initialization in the Vercel entrypoint. `SERVICE_ENVIRONMENT` only changes server-side attribution, with allowed-value validation; it does not relax eligibility or read client properties. |
+| Vercel identity fails closed | `server/vertex-auth.mjs:13` takes a distinct Vercel path, validates the assigned project/dedicated service account and WIF identifiers, and constructs fixed STS/impersonation URLs. Missing identity configuration and token-supplier failures do not enter local ADC. Local dedicated impersonation remains separate. The actual installed SDK supports the supplier API; cloud trust/exchange is still unverified here. |
+| Region, payload and cron authentication | One explicitly constructed `QueueClient` uses `icn1`, and sends repeat that region. Payload is only version and wake type. Cron is GET-only and checks a configured secret with fixed-size SHA-256 digests and `timingSafeEqual`. The Node callback uses the installed official queue handler. Actual trigger privacy and delivery region require deployment evidence. |
+| Upload size, bytes and privacy | `public/photo-upload.mjs` decodes with orientation handling, proportionally renders from the original decoded bitmap, and produces at most three independent WebP candidates capped at 750000 bytes. Source size remains 10 MiB and existing pixel restrictions remain consistent. Stale selection and finally cleanup discard bitmaps/canvases; app preview cleanup revokes object URLs. No raw-photo persistence or analytics additions appear in the changes. Server normalization is unchanged and the worker reads the stored normalized object; the amended HTTP test checks byte equality. |
+| Packaging and local behavior | Static output is `public`; deployment inputs are allowlisted and the approved policy is explicitly packaged. Node 24 and the queue/OIDC versions are pinned. Local startup and worker entry conditions remain intact. Reported local builder and trace evidence establish asset resolution on the host, not a Linux deployment. |
+
+## Minor note
+
+**M1 — Direct coverage of the production maintenance composition can be strengthened.** At `tests/vercel/runtime.test.mjs:23`, deletion-only verification uses MemoryStore, so it takes the early branch at `server/runtime-maintenance.mjs:5`. The reported SQL assertions verify scheduling/pruning and the existing upload-race tests cover `removeObjects`, but neither directly exercises their new production orchestration at `server/runtime-maintenance.mjs:10`. A focused fake-client test with a full 25-pointer batch should assert that the parent is retained, then that a subsequent short batch removes the parent while an uncertain pending transfer remains recoverable. A second focused assertion can cover persisting `retry_at` before an account-delete failure. This is a narrow confidence improvement, not a demonstrated runtime defect or a reason to repeat the whole suite.
+
+## Verification evidence and its limits
+
+The implementation report records 119/119 whole-suite tests, followed by focused HTTP and upload amendments, yielding 120 current tests. It also records successful local migration and transactional SQL checks, offline build checks, schema validation, dependency tracing and three installed Node-builder outputs. This review inspected the relevant assertions and implementation but intentionally did not rerun tests or builds on the same code.
+
+Root's separately reported browser fixture establishes real browser preprocessing of a 6,492,756-byte synthetic PNG into a 553,116-byte multipart request and a 503,416-byte normalized stored image. It does not establish deployed Vercel upload, real AI, OAuth or cloud storage behavior.
+
+## Required Root deployment verification — still unverified
+
+These are concrete remaining rollout obligations, not inferred local failures:
+
+1. **Private trigger and routing:** Verify an unauthenticated public request cannot invoke the queue consumer, while an actual SDK-produced wake reaches it. Confirm deployed app/API/auth/share/media rewrites and authenticated cron routing; missing/wrong cron secret and a non-GET method must remain rejected. Confirm preview dynamic requests cannot initialize or drain the shared production runtime.
+2. **Region and actual continuation:** Inspect a delivered first wake and a generated continuation/recovery wake for `icn1`, the expected topic and the sender deployment. Confirm the deployed function's 300-second limit and durable semaphore migration are installed. Use the already authorized guarded smoke to establish actual seal-before-answers delivery, next-job continuation and ledger/outbox settlement, without inventing another paid test budget.
+3. **WIF:** Establish the deployed custom-audience OIDC token exchange through Google STS and impersonation as `hair-loss-vertex@gen-lang-client-0311522474.iam.gserviceaccount.com`, with production claim restrictions. Local supplier/ADC-negative tests cannot prove cloud trust configuration or token exchange.
+4. **Linux packaging:** Deploy source and confirm the Linux Node 24 function loads Sharp, the approved character policy, public assets and OG asset. The reported macOS builder outputs cannot prove the Linux optional native package was installed or packaged. Do not substitute the host's prebuilt bundle.
+
+The operational report already assigns these checks to Root and identifies the daily-cron outage limitation. Local Task 6 approval does not remove those obligations.
+
+## Scoped rollout re-review 1 — source-selection failure
+
+**Verdict: ADDRESSED; packaging fix PASS.** No open Critical/Important finding in this scoped fix, and no newly introduced private-file exposure was identified. Root may retry the source deployment. Successful cloud build and runtime verification remain open rollout obligations; this review does not claim that the retry has happened.
+
+Scope was limited to `task-6-rollout-fix-1.diff`, the implementation report's rollout appendix, current `.vercelignore`, and the installed CLI's relevant file-walker implementation. No broad tests, application/runtime re-review, cloud operation, credential read or source edit was performed.
+
+The first deployment's three-file selection establishes a real packaging defect that the original manually selected builder inputs did not cover. The defect was at `.vercelignore:2` and the five equivalent directory negations: a trailing-slash negation permitted a directory-form string but did not permit the bare relative directory name checked before descent. I inspected CLI 54.7.1's bundled `buildFileTree2` at `dist/chunks/chunk-GIJMTTDG.js:44683`; it obtains the actual ignore rules through `getVercelIgnore2` and checks `ig.ignores(relative(root, absPath))` while recursively walking. This supports the reported exact reproduction, rather than relying on a separate approximation of CLI selection.
+
+The six trailing-slash removals permit traversal into the intended directories. The existing individual file patterns, restricted `docs/designs/character-policy.js` exception, `server/*.test.mjs` and generator exclusions, environment exclusions and `.vercel` exclusion remain intact. No runtime code, `vercel.json` static-output boundary, dependency manifest or SQL migration changes in this fix.
+
+The supplied actual-CLI proof selects 52 files, including all three configured API functions, required server modules, OG asset, approved policy and public assets. Its listed set contains no environment file, credential file, tests, scripts, operation reports, prototype galleries or `.vercel/project.json`. The proof also checks representative excluded paths without reading their contents. The added proof files themselves are under excluded `tests/`. This closes the specific source-upload-selection gap that allowed the first deployment attempt to fail.
+
+`tests/vercel/source-selection.mjs` is explicitly tied to CLI 54.7.1 and checks the version before loading its internal bundle, so its dependency on a version-specific bundled export is clear and fails visibly after an incompatible CLI upgrade. Its reported successful run is accepted as focused evidence; it was not rerun here. No new minor finding was identified for this minimal fix. The original maintenance coverage note is unchanged and outside this re-review.

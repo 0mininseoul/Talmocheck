@@ -1,0 +1,15 @@
+# Final scoped re-review
+
+This is the ONE scoped re-review after the broad final review. Read `final-fix-brief.md`, `final-review.md` (I1–I4, M1–M3), `final-fix-report.md`, then `final-fix.diff`. Base is `final-review-snapshot.json`; this directory has no Git. Do not re-review unchanged source or repeat the implementer's test suite. No subagents, private credential reads or remote mutations. Report each finding ADDRESSED or NOT ADDRESSED, new breakage in the fix diff with severity/evidence, out-of-scope observations separately, and both spec/quality verdicts. Write `final-rereview.md`; return only a short verdict and open findings.
+
+Binding requirements: stored observations/answers/records cannot outlive their existing retention cap; held scores cannot produce arithmetic deltas; displayed record and all actions must remain the same selection despite delayed responses; fixture-provider tests must not consume production jobs or be consumed by production workers; private credentials must not leave server/local ignored storage; destructive admin actions require verified user allowlist checks. Preserve the approved prototype and existing ordinary service design.
+
+The user corrected the Vercel account. Review the helper's fail-closed account boundary and exact new target constants in the fix diff. Account `ym5373@gachon.ac.kr`, user `seJt7FFls0sDspdYfcS1kxEQ`, team `team_USVQhzAzs57gIGsmuHIRKv3f` / `0minseouls-projects`, project unchanged `prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`. Root's actual cloud `verify()` call passed. Transfer/WIF readback artifacts confirm the target account and removal of the old Google principal; they do not claim a new deployed inference.
+
+## Root-owned verification additions
+
+- `tests/integration/vercel-live.mjs --queue-only`: intended destination check creates a tracked empty analysis with no photo, seal, provider or fixture worker. It waits for its own integration outbox events and deletes only that analysis; reads its jobs/AI requests to prove zero. Syntax check passed. Remote execution waits for this gate and new-team deployment.
+- `vercel-wif-verification-config.json`: nonsecret record of a one-deployment buildCommand override. After normal offline packaging, the separate inline probe relies on the already verified exact Google STS issuer/team/project/production condition and invokes existing `vertexAuthOptions(...).authClient.getAccessToken()` without any inference. It prints a constant success/failure line only. The normal source build helper stays offline and no runtime endpoint is added. This override is stored locally under ignored `.vercel`; Root will run only the fixed target after the boundary verifies it, then use ordinary config for future deploys.
+- `docs/operations/vercel-setup.md` and PRD status are consolidated by Root; current state is migrated but paused pending this gate. Historical source-account success is separated from destination verification. OAuth/operator UUID and actual friend chooser remain unverified. Do not infer release readiness from cloud setup.
+
+No paid calls should be rerun for this review. Root will append fresh deployment evidence afterward.

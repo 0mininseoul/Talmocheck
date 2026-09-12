@@ -1,0 +1,52 @@
+{
+  "id": "dpl_GsmSjCwR3niydHznn4LVUzAf3du4",
+  "status": "READY",
+  "ownerId": "team_USVQhzAzs57gIGsmuHIRKv3f",
+  "projectId": "prj_p18qAtA4P5N0iGsJkGE28ldt3VW7",
+  "regions": [
+    "icn1"
+  ],
+  "alias": [
+    "hair-loss-diagnostic.vercel.app",
+    "hair-loss-diagnostic-0minseouls-projects.vercel.app"
+  ],
+  "projectBuildCommand": "npm run build:vercel && node --input-type=module -e \"import{vertexAuthOptions as a}from'./server/vertex-auth.mjs';try{if(!(await(await a(process.env)).authClient.getAccessToken()).token)throw 0;console.log('WIF_OK')}catch{process.exit(1)}\"",
+  "buildStats": 1,
+  "functions": {
+    "api/app.mjs": {
+      "maxDuration": 300,
+      "includeFiles": "{public/**,server/assets/**,docs/designs/character-policy.js}",
+      "excludeFiles": "{tests/**,docs/superpowers/**,docs/operations/**,server/**/*.test.mjs,server/report.example.json,.env*}"
+    },
+    "api/runtime-queue.mjs": {
+      "maxDuration": 300,
+      "includeFiles": "{public/**,server/assets/**,docs/designs/character-policy.js}",
+      "excludeFiles": "{tests/**,docs/superpowers/**,docs/operations/**,server/**/*.test.mjs,server/report.example.json,.env*}",
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "hair-runtime-v1",
+          "retryAfterSeconds": 60,
+          "initialDelaySeconds": 0
+        }
+      ]
+    },
+    "api/runtime-cron.mjs": {
+      "maxDuration": 300,
+      "includeFiles": "{public/**,server/assets/**,docs/designs/character-policy.js}",
+      "excludeFiles": "{tests/**,docs/superpowers/**,docs/operations/**,server/**/*.test.mjs,server/report.example.json,.env*}"
+    }
+  },
+  "oidcClaims": {
+    "sub": "owner:0minseouls-projects:project:hair-loss-diagnostic:environment:production",
+    "iss": "https://oidc.vercel.com/0minseouls-projects",
+    "scope": "owner:0minseouls-projects:project:hair-loss-diagnostic:environment:production",
+    "aud": "https://vercel.com/0minseouls-projects",
+    "owner": "0minseouls-projects",
+    "owner_id": "team_USVQhzAzs57gIGsmuHIRKv3f",
+    "project": "hair-loss-diagnostic",
+    "project_id": "prj_p18qAtA4P5N0iGsJkGE28ldt3VW7",
+    "environment": "production",
+    "plan": "hobby"
+  }
+}

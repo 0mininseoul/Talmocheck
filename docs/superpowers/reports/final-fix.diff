@@ -1,0 +1,1867 @@
+# Final scoped fix package
+
+No Git repository. Baseline: final-review-snapshot.json. New/unrecorded files are presented in full. Private files and binary assets excluded.
+
+Changed files:
+- .gitignore
+- AGENTS.md
+- docs/PRD.md
+- docs/operations/service-setup.md
+- docs/operations/vercel-setup.md
+- public/app-core.js
+- public/app.js
+- scripts/vercel-account.mjs
+- scripts/vercel-env.mjs
+- scripts/vercel-vertex-identity.mjs
+- server/admin.mjs
+- server/amplitude.mjs
+- server/app.mjs
+- server/operations.mjs
+- server/telemetry.mjs
+- tests/frontend/app-core.test.cjs
+- tests/frontend/service-controller.test.cjs
+- tests/integration/admin-live.mjs
+- tests/integration/local-boundary.mjs
+- tests/integration/local-only.sql
+- tests/integration/prepare-local-runtime.mjs
+- tests/integration/supabase-live.mjs
+- tests/integration/vercel-live.mjs
+- tests/server/app.test.mjs
+- tests/server/integration-boundary.test.mjs
+- tests/vercel/account.test.mjs
+- tests/vercel/maintenance.test.mjs
+
+NOTE: .gitignore was not in the supplied baseline; full current content follows.
+--- baseline/.gitignore
++++ current/.gitignore
+@@ -0,0 +1,10 @@
++node_modules/
++.env
++.env.*
++!.env.example
++supabase/.temp/
++coverage/
++.DS_Store
++.vercel
++
++tests/integration/.local-runtime/
+--- baseline/AGENTS.md
++++ current/AGENTS.md
+@@ -23,8 +23,16 @@
+ - Add only this application's required IAM bindings. Preserve other applications' identities, roles, quotas, and APIs.
+ - Vertex requests use nonpersonal service/environment labels so costs can be attributed within the shared project. Service account separation does not create a separate project quota.
+ 
+ ## Product baseline
+ 
+ The user approved the screen design and PRD on2026-09-12. `docs/PRD.md` is the implementation baseline. Preserve `docs/designs/` as the approved prototype and implement the service in `public/` and `server/`.
+ 
+ Do not claim live Supabase/OAuth/AI/share verification from development fixture tests. Keep actual external setup and local test results distinct.
++
++## Vercel account isolation
++
++The assigned account is `ym5373@gachon.ac.kr` (user `seJt7FFls0sDspdYfcS1kxEQ`, username `0mininseoul`), team `0minseouls-projects` (`team_USVQhzAzs57gIGsmuHIRKv3f`), project `hair-loss-diagnostic` (`prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`). Canonical domain: `https://hair-loss-diagnostic.vercel.app`.
++
++- Use `node scripts/vercel-account.mjs <command>` for repository Vercel CLI operations. It fixes `--global-config .vercel/account --scope 0minseouls-projects` and verifies local link plus actual account/team/project before mutations.
++- `.vercel/account` contains private repository-exclusive CLI auth. Never use or change machine-global Vercel login, supply caller token/scope overrides, print credentials, or package this directory.
++- `scripts/vercel-env.mjs` uses the same boundary. Google WIF uses this exact team issuer and production subject; an existing trust mismatch must fail closed.
+--- baseline/docs/PRD.md
++++ current/docs/PRD.md
+@@ -425,17 +425,17 @@
+ [서버 생성 모듈](../server/character-image.mjs)을 [독립 worker](../server/worker.mjs)와 [운영 API](../server/app.mjs)에 연결했다. [로컬 실행 CLI](../server/generate-character.mjs)도 유지한다. 시안과 서버가 같은 [분기 정책](./designs/character-policy.js)을 사용한다.
+ 
+ - 확정된 `score`, `expectedAge`를 받아 로컬에서 분기를 선택한다. 이미지 API에는 해당 가상 캐릭터 연출 프롬프트만 전송한다. 원본 사진·문진·이름·계정 ID·점수 숫자를 프롬프트에 넣지 않는다.
+ - `POST https://api.openai.com/v1/images/generations`, 이미지 1장, `quality: medium`, `size: 1024x1536`, PNG 출력을 요청한다. 응답의 PNG 바이트를 반환하거나 CLI의 지정 파일에 저장한다.
+ - API 키는 서버의 `OPENAI_API_KEY`로만 받는다. 키는 사용자가 추후 로컬 환경변수로 제공하며 HTML·브라우저 저장소·소스·문서에는 넣지 않는다. `.env.example`에는 빈 설정만 둔다.
+ - 기본 타임아웃 180초. 모듈 자체는 자동 재시도하지 않으며 오류 원문·키를 로그에 노출하지 않는다. CLI는 기존 파일을 덮어쓰지 않는다.
+ - **실제 OpenAI 생성1회와 Vertex 관찰1회를 검증했다.** OpenAI 결과의 WebP 정규화·private Storage 저장/조회·사용량 원장을 확인했다. 모의 테스트로 요청 분기·오류·시간 초과·중복 유료 호출 차단을 별도 확인한다.
+ - **구현된 서비스 계층:** 로그인/소유권 검사, 버전별 작업 큐, 보고서 저장·중복 방지, 60초 유효한 소유자 전용 이미지 프록시, 30일 만료 차단과 worker의 실제 Storage 삭제. 공개 무인증 이미지 생성 엔드포인트는 제공하지 않는다.
+-- **남은 연결 검증:** Kakao 로그인/공유, Vercel 배포 환경에서의 durable queue 처리·주기적 삭제. 실제 이미지1종을 확인했으며 전체 분기의 생성 품질 검증과는 구분한다.
++- **남은 연결 검증:** Kakao 로그인/공유, 이전 완료된 Vercel 계정에서 최종 수정 배포와 실행 확인. 이전 Vercel 배포의 실제 큐 처리와 삭제 증거는 §13에서 구분한다. 실제 이미지1종을 확인했으며 전체 분기의 생성 품질 검증과는 구분한다.
+ 
+ 서버는 보고서 저장 직후 별도 인물 생성 작업을 등록한다. 사진/문진 종합이 완료되지 않았으면 시작하지 않는다. 보고서는 생성 작업과 독립적으로 열리며 사진 준비/실패는 해당 섹션만 갱신한다. 서버는 보고서 소유권·요청 한도·작업 ID를 검증하고 중복 작업을 막는다. 완료 파일을 해당 보고서 ID에 한 번 연결하고 재방문 시 재사용한다. 삭제·만료된 보고서에는 늦게 끝난 생성물을 붙이지 않는다. 실패 후 재시도는 사용자 요청과 서버의 시도 횟수/비용 한도 안에서만 허용한다.
+ 
+ ### 11.2 보관
+ 
+ 사용자 확인: **계정은 유지하고 사진·기록은 30일 뒤 삭제한다.**
+ 
+ | 데이터 | 보관 |
+@@ -486,29 +486,35 @@
+ 랜딩 방문→참여 클릭→동의 완료→첫 사진 확정의 이탈을 나눠 관찰한다. 랜딩 추가의 전환 개선은 아직 검증되지 않았다.
+ 
+ 초기 목표 제안: 분석 완료율 85%, 공유 시도율 20%, 공유 신규 방문자의 24시간 내 분석 완료율 15%. 전체 결과 해제 전환·14일 내 재기록은 첫 코호트에서 기준선을 구한다. 업계 평균이나 바이럴 보장이 아니다. 공유 시도와 실제 전송을 혼동하지 않는다.
+ 
+ ## 13. 합의된 결정과 구현 상태
+ 
+ 확정 요구: 도발적인 랜딩·01~07 헤더 제거·대머리 심볼·hero 아래 미래 니 와이프 얼굴·사진 아래 작은 AI 안내·서버 GPT Image 생성 준비, 토스 레퍼런스·공식 공개 에셋·틸 컬러·Apple Liquid Glass 스타일, 총평·사진 다음 두 수치·커뮤니티 말투·예상 나이 별도 섹션·사진 교대·순차 촬영·구체적 문진·의학 근거·분석 중 HTML·다이어리·Gemini on Vertex AI·Supabase·웹 우선·35세 이상 무욕설·계정 유지/사진 기록 30일 삭제.
+ 
+-**2026-09-12 사용자가 최종 시안과 PRD 검토 완료를 확인했다.** 이마 우선, 제품용 시각 점수 공식, 총평 선공개/숫자·전체 결과 로그인 해제, 기존 시각 방향, 영상 보류를 구현 기준으로 삼는다. [서비스 구현 계획](./superpowers/plans/2026-09-12-service-implementation.md)에 따라 운영 인증·DB·사진 분석·인물 생성·카카오 공유를 연결한다. 별도 계정 YM 조직의 Free 프로젝트 `hair-loss-diagnostic`을 생성했고 검토된 마이그레이션3개를 적용했다. 서버 독립 리뷰와39개 테스트, 원격 DB 권한·정책 검증을 통과했다. Auth advisor의 비밀번호 유출 방지 비활성 경고는 별도로 기록했다. 실제 DB/Storage/Auth 세션·소유권·파일 삭제 통합 검증을 통과했다. 제품 UI 독립 검토와 모바일 실제 브라우저 검증을 통과했다. OpenAI 키와 지정 Google Cloud 프로젝트를 연결해 모델 접근·Vertex API 활성화를 확인했다. 공유 Google 프로젝트에 전용 계정을 생성해 짧은 토큰 인증과 실제 Vertex 추론1회를 검증했다. OpenAI 생성1회 및 사용량·비용 원장도 확인했다. 관리자 서버·화면의 독립 검토와 원격 서버 통합 검증을 완료했다. 전체96개 테스트 및 관리자 마지막 수정14개 집중 테스트를 통과했다. 사용자는 Vercel과 기본 도메인을 선택했다. Vercel 전용 프로젝트와 운영 환경변수, Google 단기 자격증명 연동 설정을 준비했다. 배포 구조 전환, 실제 배포, Kakao 도메인 설정·로그인 검증·실제 관리자 UUID 확인은 진행 중이다.
++**2026-09-12 사용자가 최종 시안과 PRD 검토 완료를 확인했다.** [서비스 구현 계획](./superpowers/plans/2026-09-12-service-implementation.md)에 따라 실제 서비스와 관리자 서버·화면을 구현했다. 승인된 `docs/designs/`는 보존하고 제품 코드는 `public/`·`server/`에 둔다. 사진 확정 후 문진과 분석을 병행하고 저장된 관찰과 응답을 합쳐 보고서를 구성한다. 생성 인물은 별도 작업으로 저장한다.
++
++별도 Supabase 계정의 `YM` 조직에 `eupycijlcomdqtnahezl` 프로젝트를 만들고 검토된 SQL 4개를 적용했다. 초기 빈 프로젝트에서 실제 DB·Auth·Storage·권한·삭제 통합을 확인했다. 이후 최종 리뷰에서 공유 큐를 사용하는 fixture 테스트의 격리 문제를 발견해 안전한 별도 테스트 실행 구조로 수정 중이다. 실제 사용자의 작업에 fixture를 주입하는 방식으로 재검증하지 않는다.
++
++제품과 관리자 화면의 독립 리뷰 및 모바일 브라우저 검증을 거쳤으며 Vercel 실행부까지 전체 119개 테스트, 이후 수정된 경로의 집중 테스트가 통과했다. 최종 전체 리뷰에서 보관기한 연장, 판정 보류 기록 비교, 늦은 응답의 기록 혼선과 테스트 격리를 수정 항목으로 확인했다. 최종 수정·검토 결과와 최신 테스트 수는 [진행 기록](./superpowers/reports/service-progress.md)에 기록한다.
++
++Vercel은 사용자 지정 **ym5373@gachon.ac.kr** 계정의 `0minseouls-projects` 팀으로 이전을 완료했다. 프로젝트 ID와 공개 주소 **https://hair-loss-diagnostic.vercel.app**을 유지했다. 레포 전용 CLI 인증을 사용하며 컴퓨터의 전역 로그인은 사용하지 않는다. 기존 Google 전용 계정의 인증 조건도 새 Vercel 팀으로 변경했고 이전 팀의 접근 권한을 제거했다. 현재는 최종 수정과 새 팀 배포 확인을 위해 일시 중지 상태다. [Vercel 설정 현황](./operations/vercel-setup.md)
+ 
+ ### 실제 연결 검증 현황
+ 
+ | 항목 | 확인한 범위 | 남은 확인 |
+ |---|---|---|
+-| Supabase | 전용 계정 프로젝트, 실제 DB·Auth·Storage 접근과 삭제 | 배포 환경의 연결·정리 흐름 |
+-| AI | 전용 Vertex 계정 추론 1회, OpenAI 이미지 생성 1회, 사용량·비용 원장 | Vercel 단기 인증과 작업 실행 |
+-| 관리자 | 서버·화면 독립 검토, 회원·저장 결과·권한·삭제 통합 검증 | 운영자 본인의 로그인 UUID 지정 |
+-| Amplitude | 실제 집계 API, 전환·방문·유입 차트 생성·조회 | 실서비스 방문 후 운영 지표 확인 |
+-| 카카오 | 제공 키 저장, Supabase 로그인 공급자 활성화 | 개발자 콘솔 도메인 등록, 실제 로그인·공유 창 |
+-| Vercel | 전용 프로젝트·환경변수·Google 연동 설정 | 실행부 검토 후 실제 배포·도메인 확인 |
+-
+-검증용 사진·가상 방문과 실제 이용자 트래픽을 구분한다. AI 비용은 사용량에 따른 추정액이며 공급자의 청구 확정액이 아니다.
++| Supabase | 전용 계정, SQL 4개, DB·Auth·Storage 권한·삭제, 이전 배포의 실제 정리 | 최종 수정 적용 후 필요한 경로 확인 |
++| AI | 전용 Vertex 관찰 2회(로컬·이전 Vercel), OpenAI 생성 1회, 원장·비공개 파일 저장/삭제 | 새 Vercel 팀에서의 실제 토큰 교환·실제 사진 품질 표본 |
++| 관리자 | 서버·화면 독립 리뷰와 권한·회원·결과·삭제 통합 검증 | 운영자 본인의 로그인 UUID 지정 |
++| Amplitude | 실제 집계 API, 전환·방문·유입 차트 3개, integration 이벤트 전달 | 실서비스 방문 후 production 지표 확인 |
++| 카카오 | 키와 Supabase 공급자 설정, 앱 1575263의 도메인·callback 설정 진행 | 최종 활성화 확인, 실제 로그인·공유 선택 화면 |
++| Vercel | 올바른 계정으로 이전, 도메인·환경변수 유지, WIF 조건 변경 | 최종 수정 배포·중지 해제·새 팀의 공개 동작 확인 |
++
++검증용 사진·가상 방문과 실제 이용자 트래픽을 구분한다. 원격 AI 검증의 사용량 기반 합계 예상 비용은 USD 0.019827이며 공급자의 청구 확정액이 아니다. 이전 계정 배포의 성공을 새 계정에서 검증한 것으로 표시하지 않는다. 유료 플랜 전환은 하지 않았고 개발·통합 배포를 상업 출시 완료로 표시하지 않는다.
+ 
+ 관련 자료: [의학 근거](./research/의학-근거와-분석-설계.md) · [시장·수익화](./research/시장-경쟁-수익화.md) · [커뮤니티 카피](./research/커뮤니티-카피-레퍼런스.md) · [office-hours 검토](./designs/office-hours.md)
+ 
+ 
+ ### 운영자 확정 (2026-09-12)
+ 
+ 사용자 확인: 운영자 명칭 **어센텀**, 문의 이메일 **contact@ascentum.co.kr**. 배포본 개인정보처리방침·이용약관에 동일하게 적용한다.
+--- baseline/docs/operations/service-setup.md
++++ current/docs/operations/service-setup.md
+@@ -66,26 +66,32 @@
+ 
+ - 새 방문: 랜딩 → 동의 → 사진1/2장 → 문진 중 사진 분석 → 총평 → 카카오 로그인 → 기존 보고서 열림.
+ - 권한: 다른 브라우저/계정에 보고서·사진이 공개되지 않음. 비로그인 JSON에 숫자·인물 URL이 없음.
+ - 공유: 로그인 전 숫자 없는 카드, 로그인 후 예상 나이 중심 카드, 원본 사진 제외, 링크 취소·만료.
+ - 기록: 날짜별 고정 결과·메모·다운로드·삭제, 같은 부위/조건/규칙만 비교, 재조회로30일 기한 연장 없음.
+ - 작업: 사진/문진 완료 순서 역전, 재촬영 후 이전 작업 완료, 생성 실패와 제한된 재시도, 삭제 이후 늦은 완료.
+ - 보관: 접근 차단만 확인하지 않고 실제 Storage 바이트가 제거되는 것까지 확인.
+ 
+-## 명시적 원격 통합 검사
++## 로컬 격리 통합 검사
+ 
+-다음 검사는 지정한 이 레포 프로젝트에만 실행된다. 작성한 도식 사진과 임시 Auth 계정을 만들고 자기 테스트 자료를 정리한다. 이메일·실제 AI 호출·카카오 전송은 발생시키지 않는다. AI provider만 fixture를 주입하고 DB/Storage/Auth 세션은 실제 서비스를 사용한다. 일반 단위 테스트에 포함하지 않는다.
++`supabase-live.mjs`와 `admin-live.mjs`는 이름을 유지하지만 이제 공유 클라우드 프로젝트에서 실행할 수 없다. 전용 로컬 프로젝트 `hair-loss-fixture-isolated`, URL `http://127.0.0.1:55431`과 DB 식별 함수가 일치해야 첫 데이터 변경을 시작한다. 일반 `claim_job`은 이 DB에서 거부되고 fixture 전용 원자적 claim만 해당 실행의 분석 ID를 선택한다. cleanup도 추적한 ID만 처리한다. `SERVICE_ENVIRONMENT`는 격리 수단이 아니다.
+ 
+ ```sh
+-node --env-file=.env.local tests/integration/supabase-live.mjs --project=eupycijlcomdqtnahezl
+-node scripts/supabase-account.mjs db query --linked --file tests/integration/database-audit.sql
++node tests/integration/prepare-local-runtime.mjs
++supabase start --workdir tests/integration/.local-runtime
++supabase db reset --local --workdir tests/integration/.local-runtime
++node --env-file=.env.integration.local tests/integration/supabase-live.mjs --local-fixtures
++node --env-file=.env.integration.local tests/integration/admin-live.mjs --local-fixtures
++supabase stop --workdir tests/integration/.local-runtime
+ ```
+ 
+-2026-09-12 세 migration 적용 뒤 기존 live 검사와 관리자 통합 검사를 통과했고, 임시 Auth 계정·분석·Storage 파일을 정리했다. 이후 실제 AI 호출 검증의 임시 이미지도 제거했다. 이 수치는 새 프로젝트의 검사 직후 상태이며 조직 전체의 청구 사용량을 뜻하지 않는다.
++`.env.integration.local`에는 이 로컬 인스턴스의 키만 저장하고 파일 권한을600으로 제한한다. `SUPABASE_URL=http://127.0.0.1:55431`, `SUPABASE_PROJECT_REF=hair-loss-fixture-isolated`, 로컬 `SUPABASE_PUBLISHABLE_KEY`, 로컬 `SUPABASE_SECRET_KEY`, 로컬용 `IP_HASH_SECRET`이 필요하다. `.env.local`이나 클라우드 키를 불러오지 않는다. provider는 코드에서 fixture로 주입하고 Amplitude 키를 비운다. 로컬 CLI의 일반 키 이름은 anon/service_role일 수 있으며 각각 publishable/secret 환경 변수에 매핑한다. 로컬 프로젝트를 원격에 link/push하지 않는다. 로컬 override SQL은 production migrations에 포함하지 않는다.
++
++2026-09-12 초기 빈 프로젝트에서 원격 fixture 검사와 관리자 검사가 통과했던 기록은 과거 증거다. 그 실행법은 폐기했다. 이번 수정의 로컬 단위/컨트롤러 검증은 새 로컬 Supabase 전체 통합 실행이나 실제 카카오 OAuth·AI 호출·공유 전송 성공을 의미하지 않는다. 별도로 승인된 실제 provider smoke는 이 fixture 실행 경계와 구분한다.
+ 
+ ## 카카오 키 연결 시 확인
+ 
+ Supabase Kakao OAuth에는 REST API 키(client_id)와 카카오 로그인 Client Secret(client_secret)이 필요하다. 카카오의 새 REST API 키는 Client Secret이 기본 활성화되어 있다. 브라우저 공유에는 별도의 JavaScript 키를 사용한다. 실제 키는 이 레포의 비공개 환경에 저장하고 등록할 Redirect URI는 지정 Supabase 프로젝트의 `/auth/v1/callback`이다. 서버 앱으로 돌아오는 URL은 별도 Supabase 허용 목록으로 관리한다.
+ 
+ [Supabase Kakao 공식 설정](https://supabase.com/docs/guides/auth/social-login/auth-kakao), [Kakao REST 로그인 공식 문서](https://developers.kakao.com/docs/ko/kakaologin/rest-api). 키·앱 도메인을 받은 후 실제 설정을 확인하며 아직 카카오 로그인이나 친구 전송을 검증한 상태는 아니다.
+ 
+ 
+--- baseline/docs/operations/vercel-setup.md
++++ current/docs/operations/vercel-setup.md
+@@ -1,43 +1,54 @@
+-# Vercel setup record
++# Vercel 배포와 계정
+ 
+-2026-09-12. User selected Vercel and a default vercel.app domain. Operator: 어센텀, contact@ascentum.co.kr.
++확인일: 2026-09-12. 운영자 어센텀, 문의 contact@ascentum.co.kr.
+ 
+-## Assigned resources
++## 현재 지정 계정
+ 
+-- Team: ASCENTUM's projects, slug ascentums-projects, ID team_wJPDf1Wo2hrnB1ytDgDQgXxY; currently Hobby.
+-- Project: hair-loss-diagnostic, ID prj_p18qAtA4P5N0iGsJkGE28ldt3VW7. Local.vercel/project.json linked.
+-- Node24, Fluid enabled, team OIDC enabled. Actual READY deployment metadata confirms runtime region icn1 (Seoul); cloud build ran in iad1.
+-- No Git repository/remote exists; deployment uses the authenticated Vercel CLI. No unrelated project modified.
+-- Canonical public domain: https://hair-loss-diagnostic.vercel.app. The team-suffixed alias stays protected by Vercel Authentication and is not the customer URL.
++- 사용자 계정: **ym5373@gachon.ac.kr** (verified primary), `0mininseoul`.
++- 팀: `0minseouls-projects`, `team_USVQhzAzs57gIGsmuHIRKv3f`. 계정 권한은 Owner, 현재 Hobby.
++- 프로젝트: `hair-loss-diagnostic`, `prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`.
++- 공개 도메인: **https://hair-loss-diagnostic.vercel.app**.
++- 공식 프로젝트 이전을 완료했다. 프로젝트 ID, 도메인, 31개 환경변수 설정이 유지됐으며 이전 팀에서는 프로젝트가 조회되지 않는다. [이전 확인 결과](../superpowers/reports/vercel-transfer-readback.json)
++- 최종 코드 수정·새 팀 배포 검증 동안 프로젝트는 일시 중지 상태다. 이전 배포의 READY 상태는 현재 서비스가 열려 있다는 뜻이 아니다.
+ 
+-## Runtime configuration
++이 레포의 Vercel 인증은 무시된 `.vercel/account` 디렉터리에 따로 저장한다. 컴퓨터의 전역 Vercel 로그인은 다른 계정이며 변경하거나 사용하지 않는다. 모든 CLI 작업에 `--global-config .vercel/account --scope 0minseouls-projects`를 적용하고 실제 사용자·팀·프로젝트를 확인한다. 레포 전용 검증 래퍼와 환경변수 도구는 최종 수정 검토 중이다. `.vercel`과 `.env.local`은 소스 배포에 포함하지 않는다.
+ 
+-scripts/vercel-env.mjs is plan-only by default, validates the exact linked project, uploads an explicit allowlist via CLI stdin to production only and prints key names only. Applied runtime provider/Supabase/Amplitude configuration and generated CRON_SECRET; .env.local remains0600. Secret variables marked sensitive. APP_URL is the verified canonical public domain above; local APP_URL remains localhost for local testing. No management PAT, DB password, personal ADC, Kakao REST key or Client Secret is uploaded to Vercel. Those Kakao OAuth keys live in the designated Supabase Auth provider instead. ADMIN_USER_IDS remains empty until the user's actual verified login UUID is identified.
++## 환경변수와 개인정보
+ 
+-## Keyless Vertex identity
++환경변수 도구는 production 대상에 필요한 서버 값만 명시적으로 업로드한다. 비밀값은 stdin으로 전달하고 로그에는 이름만 남긴다. 사진·사용자 데이터가 담기는 Supabase는 별도 지정 계정의 `eupycijlcomdqtnahezl` 프로젝트를 그대로 사용한다.
+ 
+-scripts/vercel-vertex-identity.mjs applied hair-loss-vercel/vercel-production federation in Google project gen-lang-client-0311522474 (number919163272964). It requires exact Vercel owner ID, project ID, production environment and subject, with team issuer and provider URL audience. Only the existing inference-only service account gets WorkloadIdentityUser. Preview/development and other projects are not trusted. No JSON keys. Deployed token exchange still pending.
++Vercel에는 Supabase 관리 PAT, DB 비밀번호, 개인 ADC, Kakao REST API 키와 Client Secret을 올리지 않는다. Kakao 로그인용 값은 지정 Supabase Auth provider에 저장한다. 브라우저 공유에 필요한 JavaScript 키만 공개 설정 API가 전달한다. `APP_URL`은 위 공개 도메인, 로컬 앱 URL은 localhost로 구분한다. `ADMIN_USER_IDS`는 실제 운영자 로그인 UUID 확인 전까지 비어 있으며 빈 목록은 관리자 권한을 주지 않는다.
+ 
+-## Queue and upload adaptation
++현재 `SERVICE_ENVIRONMENT=integration`은 측정 이벤트 분류용이다. 인증 우회나 테스트 데이터 격리 수단으로 사용하지 않는다. `DEMO_MODE=false`, `DEMO_ADMIN_ENABLED=false`를 유지한다.
+ 
+-Task6 uses private Vercel Queues callbacks as wake-ups around Supabase durable jobs, bounded to fit function lifetime. At-least-once delivery must preserve the paid-call ledger's ambiguous/no-retry behavior. Outbox-only work and cleanup require wake/recovery without an infinite process. Source photos need client preprocessing before Vercel's4.5MB request limit; server normalization stays authoritative. Cloud source build passes on Linux. Actual callback verification remains pending.
++## Google AI 인증
+ 
+-Official sources checked2026-09-12: [Queues quickstart](https://vercel.com/docs/queues/quickstart), [Queues limits](https://vercel.com/docs/queues/pricing), [Function limits](https://vercel.com/docs/functions/limitations), [Google federation](https://vercel.com/docs/oidc/gcp). Hobby has300s maximum functions and1M included queue operations; current Queue maxTTL7days supersedes older skill notes. Queue compute uses ordinary function quotas.
++공유 Google 프로젝트 `gen-lang-client-0311522474`의 기존 전용 서비스 계정 `hair-loss-vertex@gen-lang-client-0311522474.iam.gserviceaccount.com`을 유지한다. Google 개발자 계정은 `ascentumf4@gmail.com`이며 Vercel 계정과 별개다. 전역 Google 인증은 변경하지 않는다.
+ 
+-## Launch account scope
++`hair-loss-vercel/vercel-production` 공급자를 새 Vercel 팀으로 변경했다. issuer는 `https://oidc.vercel.com/0minseouls-projects`, subject는 `owner:0minseouls-projects:project:hair-loss-diagnostic:environment:production`이다. 조건은 위 팀 ID, 프로젝트 ID와 production 환경을 모두 대조한다. 이전 팀의 서비스 계정 접근 권한은 제거했으며 다른 IAM 권한은 보존했다. JSON 키를 만들지 않았다. [변경 확인 결과](../superpowers/reports/vercel-wif-transfer.json)
+ 
+-No paid plan upgrade has been authorized or performed. Current work is development/integration deployment. Hobby is limited to personal/non-commercial use; commercial operation requires an appropriate plan under [Vercel Hobby policy](https://vercel.com/docs/plans/hobby). Do not silently enable a paid subscription or represent a testing deployment as a completed commercial launch.
++새 팀의 실제 배포 요청에서 토큰 교환·유료 추론이 통과한 증거는 아직 없다. 이전 계정의 배포에서 통과한 추론을 새 계정 검증으로 표시하지 않는다. [Vercel Google federation](https://vercel.com/docs/oidc/gcp)
+ 
+-## Remaining external verification
++## 실행 구조
+ 
+-Verify deployed callbacks and WIF, add the canonical public domain and Supabase callback to the user's Kakao developer app, then complete user-owned OAuth login and verified admin UUID. Kakao friend-selection UI can be checked, but a message to a real recipient requires a specific user instruction. No arbitrary test message.
++Node 24 함수 3개를 Seoul `icn1`에서 실행한다. Supabase 작업·이벤트·삭제 기록이 처리 상태의 기준이며 private Vercel Queue가 제한된 함수 실행을 깨운다. 함수당 유료 작업은 최대 1개다. 유료 요청의 불확실한 종료 뒤 자동 중복 과금을 막는 원장을 유지한다.
+ 
+-Initial deployed runtime smoke will set SERVICE_ENVIRONMENT=integration via the env helper --integration option, then use production for the verified service deployment. This labels metrics only; production identity and security remain unchanged.
++즉시 큐 전달이 실패하면 DB 기록을 보존하고 인증된 일일 Cron(`0 18 * * *`, UTC)으로 복구한다. 이 장애 경로에서는 다음 Cron까지 대기할 수 있다. 삭제 직후 접근 차단과 Storage의 물리 삭제 완료를 나누어 확인한다.
+ 
+-Runtime readback before first deployment: system environment exposure enabled, team OIDC enabled, default Vercel Authentication protection retained. Public smoke must target the assigned production domain rather than a generated deployment URL. SERVICE_ENVIRONMENT=integration has now been uploaded (production environment). No deployment exists at this checkpoint.
++사진은 브라우저에서 최대 1600px, 업로드 파일 750,000바이트 이하로 준비해 Vercel 요청 크기 제한에 맞춘다. 서버에서 다시 방향 보정·EXIF 제거·WebP 정규화를 수행한다. 이전 배포에서 Linux Sharp 빌드, 함수 3개·icn1·300초 설정, 큐 공개 호출 거절 및 Cron 인증을 확인했다. [실행 검증 기록](../superpowers/reports/vercel-live-analysis.json)
+ 
+-First source build (hair-loss-diagnostic-e5rayywo8-ascentums-projects.vercel.app) failed before runtime: only3sourcefiles reached the build and api/app.mjs was unmatched. Ignore/file selection is under correction; this is not a usable service URL. Reviewed runtime migration is now installed remotely;16tables/25functions pass public privilege audit.
++## 카카오 연결
+ 
+-Assigned production domain now confirmed by Vercel get_project: https://hair-loss-diagnostic-ascentums-projects.vercel.app . APP_URL is explicitly stored for subsequent production builds; PRODUCTION_APP_URL is recorded locally without changing local APP_URL. The first build failed, so domain assignment does not imply service readiness. Supabase site_url and exact https://hair-loss-diagnostic-ascentums-projects.vercel.app/auth/callback allow-list are applied/read back; Kakao provider fields preserved. Kakao developer-console website/domain registration still needs the pending user login.
++서비스 도메인이 유지되어 기존 Supabase 사이트 URL과 앱 callback `https://hair-loss-diagnostic.vercel.app/auth/callback`을 변경할 필요가 없다. Kakao 개발자 앱 `탈모 판독기`(1575263)의 로그인 Redirect URI는 별도로 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. JavaScript SDK 도메인, REST 키 callback, 카카오톡 공유 웹 도메인·기본 도메인을 저장하고 재조회했으며 로그인은 ON이다. [설정 확인](../superpowers/reports/kakao-setup.json). 개발자 콘솔의 계정 상태/연결 해제 웹훅 미설정 알림은 별도 남아 있다.
+ 
+-READY source deployment dpl_AUDT9LLSckPa9zFPZ6hodpsnWkAq confirms52uploadedfiles/3Nodefunctions/icn1. Platform assigns the shorter public production domain hair-loss-diagnostic.vercel.app on first successful deploy; the team-suffixed alias redirects to Vercel SSO. APP_URL and Supabase site/redirect configuration were therefore updated to https://hair-loss-diagnostic.vercel.app and /auth/callback, preserving provider credentials and Vercel protection. A configuration-only source redeploy is in progress. No paid request has run in Vercel yet.
++실제 사용자의 OAuth 왕복, 관리자 UUID 지정, 카카오 공유 선택 화면 검증은 별도다. 친구에게 메시지를 보내는 행위는 특정 수신자에 대한 사용자 지시 없이 수행하지 않는다.
++
++## 비용과 출시 범위
++
++유료 플랜 전환은 하지 않았다. 현재 작업은 개발·통합 검증이며 Hobby에서 완료된 상업 출시로 표시하지 않는다. 상업 운영 전에는 [Hobby 사용 조건](https://vercel.com/docs/plans/hobby)에 맞는 플랜을 확인한다. 원격 AI 검증은 현재 Vertex 2회와 OpenAI 1회, 사용량 기반 합계 예상 USD 0.019827이다. 공급자 청구 확정액이 아니다. 계정 이전만을 이유로 유료 호출을 반복하지 않는다.
++
++## 이전 작업 이력
++
++처음에는 컴퓨터의 전역 로그인 팀 `ascentums-projects`에 프로젝트를 잘못 만들었다. 사용자가 지정 계정을 알려준 뒤 프로젝트를 일시 중지하고 공식 이전으로 수정했다. 별도의 잘못된 프로젝트를 남기지 않았으며, 다른 프로젝트의 계정·보안·요금제를 변경하지 않았다.
++
++이전 계정의 첫 소스 빌드는 ignore 규칙으로 파일이 누락되어 실패했고 수정 후 READY 배포를 만들었다. 당시 공개 도메인과 팀 접미사 도메인을 구분해 짧은 공개 도메인으로 APP_URL·Supabase redirect를 수정했다. 이전 계정 배포의 실제 관찰 1회, 큐 실행·이벤트 전달·테스트 자료 삭제 증거는 역사 기록으로 보존한다. 최신 계정과 현재 진행 상태는 이 문서 상단을 따른다.
+--- baseline/public/app-core.js
++++ current/public/app-core.js
+@@ -43,17 +43,17 @@
+   function clearFrom(input, key) {
+     const answers = { ...(input || {}) };
+     const index = QUESTION_ORDER.indexOf(key);
+     if (index >= 0) QUESTION_ORDER.slice(index).forEach(name => delete answers[name]);
+     return sanitizeAnswers(answers);
+   }
+ 
+   function comparableRecords(records, current) {
+-    if (!current) return [];
++    if (!current || !Number.isFinite(current.score)) return [];
+     return (records || []).filter(record => record.id !== current.id &&
+       record.scope === current.scope && record.ruleVersion === current.ruleVersion &&
+       Number.isFinite(record.score));
+   }
+ 
+   function expiresFromMediaUrl(value) {
+     try {
+       const url = new URL(value, 'https://local.invalid');
+--- baseline/public/app.js
++++ current/public/app.js
+@@ -30,17 +30,17 @@
+     config: { demo: false, kakaoJavaScriptKey: '' }, authenticated: false,
+     route: 'landing', analysisId: null, analysisStatus: null, consents: {},
+     capturePart: 'hairline', selectionVersion: 0, previewFile: null, previewUrl: null, uploading: false,
+     uploaded: new Set(), includeCrown: false, answers: {}, editingQuestion: null,
+     pendingReusedAnswers: null, currentEnvelope: null, records: [], recordsScroll: 0,
+     pollTimer: null, mediaTimer: null, carouselTimer: null, carouselIndex: 0,
+     shareSnapshot: null, sharePromise: null, shareFromLogin: false,
+     confirmAction: null, loginCheckTimer: null, noteSavePromise: null, admin: false,
+-    trackedViews: new Set(),
++    trackedViews: new Set(), viewGeneration: 0,
+   };
+ 
+   function demoBanner() {
+     return state.config.demo ? '<div class="demo-banner">개발용 fixture · 실제 AI 판독 결과가 아닙니다</div>' : '';
+   }
+ 
+   function brand({ share = false, records = false } = {}) {
+     return `<div class="brand"><a class="brand-home" href="/" data-nav="landing" aria-label="탈모 판독기 홈"><img class="brand-logo" src="/assets/brand/bald-mark.png" alt=""><span class="brand-identity"><strong>탈모 판독기</strong><span>AI로 보는 내 머리</span></span></a>${state.admin ? '<a class="brand-record" href="/admin">운영실</a>' : ''}${share ? '<button class="header-share" data-action="share" aria-label="결과 공유하기"><img src="/assets/share.svg" alt="" aria-hidden="true"></button>' : records ? '<button class="brand-record" data-nav="records">내 기록</button>' : ''}</div>`;
+@@ -84,17 +84,26 @@
+ 
+   function emitEvent(name, analysisId = state.analysisId, { onceKey = null, properties = null } = {}) {
+     if (!crypto.randomUUID) return;
+     if (onceKey && state.trackedViews.has(onceKey)) return;
+     if (onceKey) state.trackedViews.add(onceKey);
+     api('/api/events', { method: 'POST', keepalive:true, headers: {'Content-Type':'application/json'}, body: JSON.stringify({ name, eventId: crypto.randomUUID(), ...(analysisId ? { analysisId } : {}), ...(properties && Object.keys(properties).length ? { properties } : {}) }) }).catch(() => {});
+   }
+ 
++  // Every screen transition invalidates already-dispatched asynchronous work.
++  const captureView = () => ({ generation: state.viewGeneration, id: state.analysisId, route: state.route });
++  const isCurrentView = token => token.generation === state.viewGeneration && token.id === state.analysisId && token.route === state.route;
++
+   function stopTimers({ keepMedia = false } = {}) {
++    state.viewGeneration++; state.selectionVersion++; state.uploading = false;
++    state.shareSnapshot = null; state.sharePromise = null;
++    state.confirmAction = null; state.noteSavePromise = null;
++    state.shareFromLogin = false;
++    for (const dialog of [confirmDialog, shareDialog, loginDialog]) if (dialog.open) dialog.close();
+     clearTimeout(state.pollTimer); state.pollTimer = null;
+     clearInterval(state.carouselTimer); state.carouselTimer = null;
+     if (!keepMedia) { clearTimeout(state.mediaTimer); state.mediaTimer = null; }
+     characterPoller.cancel();
+     resultMotion?.stop();
+   }
+ 
+   function releasePreview() {
+@@ -128,17 +137,17 @@
+ 
+   function captureTitle(part) {
+     return part === 'hairline' ? ['첫 번째 사진 · 필수','이마부터 까봅시다','앞머리를 올려 양쪽 헤어라인이 보이게 찍어주세요.'] : ['두 번째 사진 · 선택','정수리를 찍어봅시다','가마 주변과 머리숱이 한눈에 보이게 찍어주세요.'];
+   }
+ 
+   function renderCapture(part = state.capturePart) {
+     stopTimers(); releasePreview(); state.route = 'capture'; state.capturePart = part; setPath('/capture');
+     const [step, title, desc] = captureTitle(part);
+-    app.innerHTML = view('capture camera without-brand', `<div class="question-top"><button class="back" data-action="capture-back" aria-label="이전 화면">←</button><span>${part === 'hairline' ? '이마 촬영' : '정수리 촬영'}</span></div><div class="step">${step}</div><h2>${title}</h2><p class="desc">${desc}</p><div class="photoarea"><img class="photo" src="/assets/${part}.svg" alt="${part === 'hairline' ? '이마' : '정수리'} 촬영 구도 안내"><div class="corner"></div></div><div class="tips"><span>마른 머리</span><span>고른 조명</span><span>필터 · 흑채 없이</span></div><div class="screen-actions capture-actions"><button class="primary" data-action="pick-camera"><img src="/assets/toss-camera.svg" alt="">카메라로 촬영</button><button class="secondary" data-action="pick-gallery">사진첩에서 선택</button><div class="file-help"><span>JPEG · PNG · WebP · HEIC</span><span>한 장 최대 10MB</span></div></div><input hidden id="camera-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" capture="environment"><input hidden id="gallery-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif">`);
++    app.innerHTML = view('capture camera without-brand', `<div class="question-top"><button class="back" data-action="capture-back" aria-label="이전 화면">←</button><span>${part === 'hairline' ? '이마 촬영' : '정수리 촬영'}</span></div><div class="step">${step}</div><h2>${title}</h2><p class="desc">${desc}</p><div class="photoarea"><img class="photo" src="/assets/${part}.svg" alt="${part === 'hairline' ? '이마' : '정수리'} 촬영 구도 안내"><div class="corner"></div></div><div class="tips"><span>마른 머리</span><span>고른 조명</span><span>필터 · 흑채 없이</span></div><div class="screen-actions capture-actions"><button class="primary" data-action="pick-camera"><img src="/assets/toss-camera.svg" alt="">카메라로 촬영</button><button class="secondary" data-action="pick-gallery">사진첩에서 선택</button><div class="file-help"><span>JPEG · PNG · WebP</span><span>한 장 최대 10MB</span></div></div><input hidden id="camera-input" type="file" accept="image/jpeg,image/png,image/webp" capture="environment"><input hidden id="gallery-input" type="file" accept="image/jpeg,image/png,image/webp">`);
+   }
+ 
+   function renderPreview() {
+     state.route = 'preview';
+     const label = state.capturePart === 'hairline' ? '이마' : '정수리';
+     app.innerHTML = view('capture without-brand', `<div class="question-top"><button class="back" data-action="retake" aria-label="다시 촬영하기">←</button><span>촬영한 사진 확인</span></div><div class="step">업로드 전 확인</div><h2>${label}가 잘 보이나요?</h2><p class="desc">선명하게 보이는지 확인해주세요.<br>아직 사진을 업로드하지 않았어요.</p><div class="photoarea upload-preview"><img src="${core.escapeHtml(state.previewUrl)}" alt="선택한 ${label} 사진">${state.uploading ? '<div class="uploading-overlay"><span><i class="spinner"></i>사진을 준비하고 있어요</span></div>' : ''}</div><div class="screen-actions"><button class="primary" data-action="upload-photo" ${state.uploading ? 'disabled' : ''}>이 사진 사용하기 →</button><button class="textbutton" data-action="retake" ${state.uploading ? 'disabled' : ''}>다시 찍기</button></div>`);
+   }
+ 
+@@ -147,24 +156,26 @@
+     app.innerHTML = view('capture without-brand', `<div class="question-top"><button class="back" data-action="retake-hairline" aria-label="이마 사진 다시 선택">←</button><span>선택 촬영</span></div><div class="step">두 번째 사진 · 선택</div><h2>정수리도 확인할까요?</h2><p class="desc">추가하면 정수리의 숱 분포도 볼 수 있어요.<br>이마 사진만으로 계속해도 괜찮아요.</p><div class="photoarea"><img class="photo" src="/assets/crown.svg" alt="정수리 촬영 구도 안내"></div><div class="screen-actions"><button class="primary" data-action="capture-crown">정수리 촬영하기</button><button class="textbutton" data-action="seal-hairline">이마 사진만으로 계속 →</button></div>`);
+   }
+ 
+   async function createAnalysis() {
+     if (state.analysisId && state.analysisStatus === 'collecting' && state.uploaded.size === 0) {
+       renderCapture('hairline');
+       return;
+     }
++    const token = captureView();
+     try {
+       const payload = await api('/api/analyses', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({consents:{adult:true,terms:true,roast:true}}) });
++      if (!isCurrentView(token)) return;
+       state.analysisId = payload.id; state.analysisStatus = 'collecting';
+       state.uploaded.clear(); state.includeCrown = false;
+       state.answers = state.pendingReusedAnswers ? { ...state.pendingReusedAnswers } : {};
+       state.pendingReusedAnswers = null;
+       renderCapture('hairline');
+-    } catch (error) { showToast(error.message); }
++    } catch (error) { if (!isCurrentView(token)) return; showToast(error.message); }
+   }
+ 
+   async function onFile(file) {
+     if (!file || state.uploading) return;
+     releasePreview();
+     const selectionVersion = state.selectionVersion;
+     try {
+       const {preparePhoto} = await import('./photo-upload.mjs');
+@@ -173,29 +184,33 @@
+       state.previewFile = prepared; state.previewUrl = URL.createObjectURL(prepared); renderPreview();
+     } catch (error) { if (state.selectionVersion === selectionVersion && error.name !== 'AbortError') showToast(error.message); }
+   }
+ 
+   async function uploadPhoto() {
+     if (!state.previewFile || !state.analysisId || state.uploading) return;
+     state.uploading = true; renderPreview();
+     const form = new FormData(); form.append('part', state.capturePart); form.append('file', state.previewFile, state.previewFile.name || `${state.capturePart}.webp`);
++    const token = captureView();
+     try {
+       await api(`/api/analyses/${state.analysisId}/photos`, { method:'POST', body:form });
++      if (!isCurrentView(token)) return;
+       const part = state.capturePart; state.uploaded.add(part);
+       releasePreview(); state.uploading = false;
+       if (part === 'hairline') renderOptional(); else await sealAnalysis(true);
+-    } catch (error) { state.uploading = false; renderPreview(); showToast(error.message); }
++    } catch (error) { if (!isCurrentView(token)) return; state.uploading = false; renderPreview(); showToast(error.message); }
+   }
+ 
+   async function sealAnalysis(includeCrown) {
++    const token = captureView();
+     try {
+       const payload = await api(`/api/analyses/${state.analysisId}/seal`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({includeCrown}) });
++      if (!isCurrentView(token)) return;
+       state.includeCrown = includeCrown; state.analysisStatus = payload.status; renderQuestions();
+-    } catch (error) { showToast(error.message); }
++    } catch (error) { if (!isCurrentView(token)) return; showToast(error.message); }
+   }
+ 
+   function renderQuestions() {
+     stopTimers(); state.route = 'questions'; setPath('/questions');
+     if (!Number.isInteger(state.answers.age)) {
+       app.innerHTML = view('questions age-question without-brand', `<div class="question-top"><button class="back" data-nav="landing" aria-label="홈으로 돌아가기">←</button><span>내 머리 알아보기 · 1</span></div><div class="step">현재 나이</div><h2>현재 만 나이를<br>알려주세요.</h2><div class="field"><input id="age-input" type="number" min="19" max="79" step="1" inputmode="numeric" autocomplete="off" aria-label="만 나이"><span>세</span></div><div class="screen-actions"><button class="primary" data-action="save-age">다음 →</button></div>`);
+       return;
+     }
+@@ -212,40 +227,46 @@
+     const complete = core.questionnaireComplete(state.answers);
+     app.innerHTML = view('question-conversation without-brand', `<div class="question-top"><button class="back" data-action="edit-age" aria-label="나이 수정">←</button><span>답하면 다음 질문이 나타나요</span></div><div class="question-feed" tabindex="0" aria-label="문진 질문과 답변">${cards}${complete ? '<p class="survey-done">답변을 모두 확인했어요.</p>' : ''}</div><div class="screen-actions"><button class="primary" data-action="submit-answers" ${complete ? '' : 'disabled'}>${complete ? '내 결과 확인하기 →' : '답변을 이어서 선택해주세요'}</button></div>`);
+     requestAnimationFrame(() => app.querySelector('.question-card.active:last-of-type')?.scrollIntoView({block:'nearest',behavior:reducedMotion.matches?'auto':'smooth'}));
+   }
+ 
+   async function submitAnswers() {
+     if (!core.questionnaireComplete(state.answers)) return;
+     state.answers = core.sanitizeAnswers(state.answers);
++    const token = captureView();
+     try {
+       const payload = await api(`/api/analyses/${state.analysisId}/answers`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({answers:state.answers}) });
++      if (!isCurrentView(token)) return;
+       state.analysisStatus = payload.status; renderAnalyzing(); pollAnalysis(true);
+-    } catch (error) { showToast(error.message); }
++    } catch (error) { if (!isCurrentView(token)) return; showToast(error.message); }
+   }
+ 
+   function renderAnalyzing(message) {
+     stopTimers(); state.route = 'analyzing'; setPath('/analyzing');
+     const awaiting = state.analysisStatus === 'awaiting_answers';
+     app.innerHTML = view('analyzing without-brand', `<div class="analysis-heading"><div class="step">사진 접수 완료</div><span class="analysis-live"><i></i> 분석 중</span></div><h2>사진을 살펴보고 있어요.</h2><p class="desc">${core.escapeHtml(message || '헤어라인과 두피가 드러나는 부분을 확인하고 있어요.')}</p><div class="photoarea analysis-visual"><img class="photo loadingphoto" src="/assets/${state.includeCrown ? 'crown' : 'hairline'}.svg" alt="분석 중인 부위 안내"><div class="analysis-frame"></div><div class="scanline"></div><span class="analysis-photo-tag">${state.includeCrown ? '이마 · 정수리' : '이마'} 사진 확인 중</span></div><ol class="analysis-steps"><li class="done"><span class="phase-icon">✓</span><div><strong>사진 전달 완료</strong><p>분석할 사진이 준비됐어요</p></div><span class="phase-state">완료</span></li><li class="${awaiting ? 'done' : 'current'}"><span class="phase-icon">${awaiting ? '✓' : '<i class="spinner"></i>'}</span><div><strong>사진 분석 중</strong><p>헤어라인과 두피 노출을 살펴봐요</p></div><span class="phase-state">${awaiting ? '완료' : '진행 중'}</span></li><li class="${awaiting ? 'current' : 'waiting'}"><span class="phase-icon">3</span><div><strong>결과 정리</strong><p>사진과 답변을 한 보고서로 정리해요</p></div><span class="phase-state">${awaiting ? '진행 중' : '대기'}</span></li></ol><p class="fine analysis-note">결과가 준비되면 바로 보여드릴게요.</p>`);
+   }
+ 
+   async function pollAnalysis(immediate = false) {
+     clearTimeout(state.pollTimer);
++    const token = captureView();
+     const run = async () => {
++      if (!isCurrentView(token)) return;
+       try {
+-        const payload = await api(`/api/analyses/${state.analysisId}`);
++        const payload = await api(`/api/analyses/${token.id}`);
++        if (!isCurrentView(token)) return;
+         state.analysisStatus = payload.status;
+         if (payload.status === 'ready') return showEnvelope(payload);
+         if (payload.status === 'retake') return renderRetake(payload.message);
+         if (payload.status === 'failed') return renderFailure(payload.message);
+         if (state.route !== 'analyzing') renderAnalyzing(payload.message);
+         state.pollTimer = setTimeout(run, 850);
+       } catch (error) {
++        if (!isCurrentView(token)) return;
+         if (error.status === 404) return renderFailure('이 결과를 더 이상 열 수 없어요.');
+         state.pollTimer = setTimeout(run, 2200); showToast(error.message);
+       }
+     };
+     state.pollTimer = setTimeout(run, immediate ? 0 : 850);
+   }
+ 
+   function renderRetake(message) {
+@@ -285,17 +306,17 @@
+       const photo = refreshed[state.carouselIndex]; image.src = photo.url; image.dataset.photoPart = photo.part;
+       image.alt = `분석에 사용한 ${photo.part === 'hairline' ? '이마' : '정수리'} 사진`;
+       app.querySelector('.photolabel').textContent = `${photo.part === 'hairline' ? '이마' : '정수리'} · ${refreshed.length > 1 ? '이마·정수리 사진 기준' : '이마 사진 기준'}`;
+       const count = app.querySelector('.teaser-photo-count'); if (count) count.textContent = `${state.carouselIndex + 1} / ${refreshed.length}`;
+     }, 4000);
+   }
+ 
+   function renderTeaser(teaser) {
+-    stopTimers(); state.route = 'teaser'; setPath(`/result/${teaser.id}`);
++    stopTimers(); state.analysisId = teaser.id; state.route = 'teaser'; setPath(`/result/${teaser.id}`);
+     app.innerHTML = view('teaser without-brand', `<p class="roast">${core.escapeHtml(visibleRoast(teaser.roast))}</p>${carouselMarkup(teaser.photos,'teaser')}<div class="cta-wrap"><button class="primary teaser-login" data-action="open-login">내 탈모 진행도 상세 확인하기</button></div><div class="teaser-bottom"><p class="fine teaser-disclaimer">사진 기반 재미용 총평이며, 의학적 진단이 아닙니다.</p><button class="textbutton" data-action="delete-current">내 사진과 결과 삭제</button></div>`);
+     document.getElementById('login-link').href = `/auth/kakao?next=${encodeURIComponent(`/result/${teaser.id}`)}`;
+     startCarousel(teaser.photos); scheduleMediaRefresh(teaser); prepareShare(); resultMotion?.play(); emitEvent('teaser_view', teaser.id, { onceKey:`teaser_view:${teaser.id}` });
+   }
+ 
+   function characterMarkup(character, age = 19, score = 0) {
+     const older = age >= 35;
+     if (!character || character.status === 'pending') return `<section class="future-character" data-character-status="pending"><div class="character-heading"><span>번외편</span><h2>미래 니 와이프 얼굴</h2></div><div class="character-status" role="status"><i class="spinner"></i><p>${older ? '사진을 준비하고 있어요.' : '사진 준비 중이야.'}<br><span>${older ? '아래 결과부터 보고 계세요.' : '아래 결과부터 보고 있어.'}</span></p></div></section>`;
+@@ -312,117 +333,130 @@
+     return (report.sections || []).filter(section => section.key !== 'demo').map((section, index) => `<section class="report-section"><div class="step">${String(index + 1).padStart(2,'0')} / ${core.escapeHtml(labels[section.key] || '상세 결과')}</div><h2>${core.escapeHtml(section.title)}</h2><div class="report-content"><p class="bodycopy">${core.escapeHtml(section.body)}</p>${section.key === 'sources' || section.key === 'references' ? '<div class="source-links"><a href="https://pubmed.ncbi.nlm.nih.gov/17467851/" target="_blank" rel="noopener">BASP 분류 원논문 · JAAD, 2007 ↗</a><a href="https://www.aad.org/public/diseases/hair-loss/treatment/diagnosis-treat" target="_blank" rel="noopener">미국피부과학회 · 탈모 진단과 치료 ↗</a></div>' : ''}${section.key === 'records' ? '<button class="primary" data-nav="records">내 기록 모아보기</button>' : ''}</div></section>`).join('');
+   }
+ 
+   function formatDate(value) {
+     const date = new Date(value); return Number.isNaN(date.valueOf()) ? '' : new Intl.DateTimeFormat('ko-KR',{year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
+   }
+ 
+   function renderReport(report, { fromRecords = false, restoreScroll = 0 } = {}) {
+-    stopTimers(); state.route = 'report'; setPath(`/result/${report.id}`);
++    stopTimers(); state.analysisId = report.id; state.route = 'report'; setPath(`/result/${report.id}`);
+     const crown = report.scope === 'hairline-crown';
+     const older = report.age >= 35;
+     const savedNote = state.records.find(item => item.id === report.id)?.note || '';
+     const noteOptions = ['','start','ongoing','stopped','haircut','other'].map(value => `<option value="${value}" ${value === savedNote ? 'selected' : ''}>${value ? noteLabels[value] : '기록 메모 없음'}</option>`).join('');
+     app.innerHTML = view('full result-scroll', `${brand({share:true})}<div class="result-hero"><div class="result-meta">${fromRecords ? '<button class="textbutton record-back" data-nav="records">← 내 기록</button>' : '<span>오늘의 판독</span>'}<span>${formatDate(report.createdAt)} · ${crown ? '이마·정수리' : '이마'}</span></div><div class="result-verdict"><p class="roast">${core.escapeHtml(visibleRoast(report.roast))}</p></div>${carouselMarkup(report.photos,'report')}<div class="result-stats"><div class="result-stat progress-stat"><h2>탈모 진행도</h2><div class="stat-value">${report.score ?? '—'}${report.score === null ? '' : '<span>%</span>'}</div><p>${report.score === null ? '수치 판단 보류' : '사진 외관 지수'}</p></div><div class="result-stat age-stat"><h2>예상 대머리 나이</h2><div class="stat-value">${core.escapeHtml(report.expectedAgeLabel ?? '—')}</div><p>보수적 예상치</p></div></div></div>${characterMarkup(report.character, report.age, report.score)}<div class="report-intro">${older ? '사진을 조금 더 자세히 볼까요.' : '사진 좀 더 자세히 보자.'}</div>${reportSections(report)}<section class="report-section"><div class="step">기록 관리</div><h2>${older ? '오늘 상태를 기록해두세요.' : '오늘 상태도 남겨놔.'}</h2><div class="report-content"><div class="note-editor"><label class="fine" for="note-select">관리·촬영 메모</label><select id="note-select">${noteOptions}</select><button class="small-action" data-action="save-note">메모 저장</button></div><div class="report-toolbar"><a class="small-action" href="/api/analyses/${report.id}/export" download>보고서 JSON 저장</a>${(report.photos || []).map((photo,index) => `<a class="small-action" href="${core.escapeHtml(photo.url)}" data-photo-download="${photo.part}" download="hair-photo-${index+1}.webp">${photo.part === 'hairline' ? '이마' : '정수리'} 사진 저장</a>`).join('')}<button class="small-action" data-action="reuse-answers">이 답변으로 새로 시작</button><button class="small-action" data-action="revoke-share">공유 링크 취소</button><button class="small-action" data-action="delete-current">이 기록 삭제</button></div><div class="feedback-row"><span>이번 총평이 사진과 맞았나요?</span><div><button data-feedback="true">맞아요</button><button data-feedback="false">아쉬워요</button></div></div><p class="fine">사진·답변·결과는 생성 시점부터 30일 뒤 삭제돼요.</p></div></section><footer class="report-footer"><p>탈모일 것 같은 친구한테 보내봐</p><button class="primary kakao icon-button" data-action="share"><img class="button-icon kakao-symbol" src="/assets/kakao-symbol.svg" alt="">카카오톡 공유하기</button><span class="fine">사진 기반 재미용 결과 · 의학적 진단·예측이 아니에요.</span></footer>`);
+     state.currentEnvelope = { status:'ready', report };
+     startCarousel(report.photos); scheduleMediaRefresh(report); prepareShare(); resultMotion?.play();
+     if (report.character?.status === 'pending') characterPoller.start(report.id);
+     hydrateReportNote(report.id);
+     if (restoreScroll) app.scrollTop = restoreScroll;
+     emitEvent('report_view', report.id, { onceKey:`report_view:${report.id}` });
+   }
+ 
+   async function loadResult(id, options = {}) {
+-    stopTimers(); state.analysisId = id;
++    stopTimers(); state.analysisId = id; state.route = 'loading-result';
++    const token = captureView();
+     app.innerHTML = view('analyzing without-brand', '<div class="inline-status"><i class="spinner"></i>결과를 불러오고 있어요.</div>');
+     try {
+-      const payload = await api(`/api/analyses/${id}`); state.analysisStatus = payload.status;
++      const payload = await api(`/api/analyses/${id}`);
++      if (!isCurrentView(token)) return;
++      state.analysisStatus = payload.status;
+       if (payload.status === 'ready') showEnvelope(payload, options);
+       else if (payload.status === 'retake') renderRetake(payload.message);
+       else if (payload.status === 'failed') renderFailure(payload.message);
+       else { renderAnalyzing(payload.message); pollAnalysis(); }
+-    } catch (error) { renderFailure(error.status === 404 ? '보관기간이 끝났거나 삭제된 결과예요.' : error.message); }
++    } catch (error) { if (!isCurrentView(token)) return; renderFailure(error.status === 404 ? '보관기간이 끝났거나 삭제된 결과예요.' : error.message); }
+   }
+ 
+   async function hydrateReportNote(id) {
+     if (!state.authenticated) return;
++    const token = captureView();
+     try {
+       if (!state.records.length) {
+         const payload = await api('/api/records');
++        if (!isCurrentView(token)) return;
+         state.records = payload.records.sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
+       }
+       const note = state.records.find(record => record.id === id)?.note || '';
+       const select = document.getElementById('note-select');
+-      if (select && state.analysisId === id) select.value = note;
++      if (select && isCurrentView(token) && state.analysisId === id) select.value = note;
+     } catch {}
+   }
+ 
+   function saveNote() {
+     const select = document.getElementById('note-select');
+     const button = app.querySelector('[data-action="save-note"]');
+     if (!select || !button || state.noteSavePromise) return;
++    const token = captureView(), id = token.id;
+     const note = select.value || null;
+     button.disabled = true; button.textContent = '저장 중…';
+-    const promise = api(`/api/analyses/${state.analysisId}/note`, {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({note})})
++    const promise = api(`/api/analyses/${id}/note`, {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({note})})
+       .then(() => {
+-        const record = state.records.find(item => item.id === state.analysisId);
++        if (!isCurrentView(token)) return;
++        const record = state.records.find(item => item.id === id);
+         if (record) record.note = note;
+         showToast('기록 메모를 저장했어요.');
+       })
+-      .catch(error => showToast(error.message))
++      .catch(error => { if (isCurrentView(token)) showToast(error.message); })
+       .finally(() => {
+         if (state.noteSavePromise === promise) state.noteSavePromise = null;
+-        if (button.isConnected) { button.disabled = false; button.textContent = '메모 저장'; }
++        if (isCurrentView(token) && button.isConnected) { button.disabled = false; button.textContent = '메모 저장'; }
+       });
+     state.noteSavePromise = promise;
+   }
+ 
+   async function retryCharacter() {
+-    try {
+-      await api(`/api/analyses/${state.analysisId}/character/retry`, {method:'POST'});
++    const token = captureView(), id = token.id;
++    try {
++      await api(`/api/analyses/${id}/character/retry`, {method:'POST'});
++      if (!isCurrentView(token)) return;
+       const section = app.querySelector('.future-character');
+       if (section) section.outerHTML = characterMarkup({status:'pending'}, state.currentEnvelope?.report?.age, state.currentEnvelope?.report?.score);
+       showToast('가상 인물 사진을 다시 준비하고 있어요.');
+-      characterPoller.start(state.analysisId);
+-    }
+-    catch (error) { showToast(error.message); }
++      characterPoller.start(id);
++    }
++    catch (error) { if (isCurrentView(token)) showToast(error.message); }
+   }
+ 
+   function scheduleMediaRefresh(data) {
+     clearTimeout(state.mediaTimer);
+     const urls = [...(data.photos || []).map(photo => photo.url), data.character?.url].filter(Boolean);
+     const delay = core.mediaRefreshDelay(urls);
+     if (delay === null) return;
+     state.mediaTimer = setTimeout(refreshMediaEnvelope, Math.min(delay, 50_000));
+   }
+ 
+   async function refreshMediaEnvelope() {
+     if (!state.analysisId || !['teaser','report'].includes(state.route)) return;
+-    try {
+-      const payload = await api(`/api/analyses/${state.analysisId}`);
++    const token = captureView();
++    try {
++      const payload = await api(`/api/analyses/${token.id}`);
++      if (!isCurrentView(token)) return;
+       const data = payload.report || payload.teaser; if (!data) return;
+       state.currentEnvelope = payload;
+       const image = app.querySelector('.carouselphoto');
+       if (image) {
+         const photo = data.photos?.find(item => item.part === image.dataset.photoPart) || data.photos?.[0];
+         if (photo) image.src = photo.url;
+       }
+       const character = app.querySelector('.character-image'); if (character && data.character?.url) character.src = data.character.url;
+       for (const photo of data.photos || []) {
+         const download = app.querySelector(`[data-photo-download="${photo.part}"]`);
+         if (download) download.href = photo.url;
+       }
+       scheduleMediaRefresh(data);
+-    } catch { state.mediaTimer = setTimeout(refreshMediaEnvelope, 3000); }
++    } catch { if (isCurrentView(token)) state.mediaTimer = setTimeout(refreshMediaEnvelope, 3000); }
+   }
+ 
+   async function prepareShare() {
++    const token = captureView();
+     state.shareSnapshot = null;
+-    const promise = api(`/api/analyses/${state.analysisId}/share`, {method:'POST'}).then(snapshot => {
++    const promise = api(`/api/analyses/${token.id}/share`, {method:'POST'}).then(snapshot => {
++      if (!isCurrentView(token) || state.sharePromise !== promise) return null;
+       state.shareSnapshot = snapshot; return snapshot;
+     }).catch(() => null);
+     state.sharePromise = promise;
+     promise.finally(() => { if (state.sharePromise === promise) state.sharePromise = null; });
+     return promise;
+   }
+ 
+   function kakaoReady() {
+@@ -434,121 +468,172 @@
+     if (!share || !kakaoReady()) return false;
+     try {
+       window.Kakao.Share.sendDefault({ objectType:'feed', content:{ title:share.title, description:share.description, imageUrl:share.imageUrl, link:{mobileWebUrl:share.url,webUrl:share.url} }, buttons:[{title:'내 머리도 확인하기',link:{mobileWebUrl:share.url,webUrl:share.url}}] });
+       return true;
+     } catch { return false; }
+   }
+ 
+   function openShareFallback() {
++    const token = captureView();
+     if (loginDialog.open) { state.shareFromLogin = true; loginDialog.close(); }
+     if (!state.shareSnapshot && !state.sharePromise) prepareShare();
+     renderShareFallbackContent();
+     shareDialog.showModal();
+     const pending = state.sharePromise;
+-    pending?.then(() => { if (shareDialog.open) renderShareFallbackContent(); });
++    pending?.then(() => { if (isCurrentView(token) && shareDialog.open) renderShareFallbackContent(); });
+   }
+ 
+   function renderShareFallbackContent() {
+     const share = state.shareSnapshot;
+     const shareUrl = core.safeShareUrl(share);
+     const sdkMessage = state.config.kakaoJavaScriptKey ? '카카오 공유창을 열지 못했어요.' : '카카오 공유 키가 아직 설정되지 않았어요.';
+     shareDialog.innerHTML = `<div class="dialogbox"><h3 id="share-fallback-title">공유 링크</h3><p class="modal-desc">${share ? sdkMessage : '공유 링크를 준비하고 있어요.'}<br>링크를 복사해서 바로 보낼 수도 있어요.</p>${shareUrl ? `<a class="share-url" href="${core.escapeHtml(shareUrl)}" target="_blank" rel="noopener">${core.escapeHtml(shareUrl)}</a>` : ''}<button class="primary kakao" data-action="share-retry" ${share ? '' : 'disabled'}>카카오 공유창 다시 열기</button><button class="secondary" data-action="copy-share" ${share ? '' : 'disabled'}>링크 복사하기</button><button class="textbutton" data-action="close-share-dialog">닫기</button></div>`;
+   }
+ 
+   async function copyShare() {
++    const token = captureView();
+     const shareUrl = core.safeShareUrl(state.shareSnapshot); if (!shareUrl) return;
+-    try { await navigator.clipboard.writeText(shareUrl); showToast('공유 링크를 복사했어요.'); shareDialog.close(); }
+-    catch { showToast('링크를 복사하지 못했어요. 주소를 길게 눌러 복사해주세요.'); }
++    try { await navigator.clipboard.writeText(shareUrl); if (!isCurrentView(token)) return; showToast('공유 링크를 복사했어요.'); shareDialog.close(); }
++    catch { if (!isCurrentView(token)) return; showToast('링크를 복사하지 못했어요. 주소를 길게 눌러 복사해주세요.'); }
+   }
+ 
+   async function loadRecords({ restoreScroll = 0 } = {}) {
+-    stopTimers(); state.route = 'records'; setPath('/records');
++    stopTimers(); state.route = 'records';
++    const token = captureView(); setPath('/records');
+     app.innerHTML = view('diary diary-scroll', `${brand()}<div class="inline-status"><i class="spinner"></i>기록을 불러오고 있어요.</div>`);
+     try {
+-      const payload = await api('/api/records'); state.records = [...payload.records].sort((a,b) => Date.parse(b.createdAt)-Date.parse(a.createdAt)); renderRecords(restoreScroll); emitEvent('record_view', null, { onceKey:'record_view' });
++      const payload = await api('/api/records'); if (!isCurrentView(token)) return; state.records = [...payload.records].sort((a,b) => Date.parse(b.createdAt)-Date.parse(a.createdAt)); renderRecords(restoreScroll); emitEvent('record_view', null, { onceKey:'record_view' });
+     } catch (error) {
++      if (!isCurrentView(token)) return;
+       if (error.status === 401) { showToast('내 기록은 로그인 후 확인할 수 있어요.'); return renderLanding(); }
+       app.innerHTML = view('diary diary-scroll', `${brand()}<div class="error-card">${core.escapeHtml(error.message)}</div>`);
+     }
+   }
+ 
+   function renderRecords(restoreScroll = 0) {
+     const records = state.records;
+     const latest = records[0]; const comparable = core.comparableRecords(records, latest)[0];
+     const list = records.map(record => `<button class="record-item" data-record-id="${record.id}" aria-label="${formatDate(record.createdAt)} 분석 결과 보기"><img src="${core.escapeHtml(record.thumbnailUrl)}" data-record-thumb="${record.id}" alt=""><span class="record-text"><strong>${formatDate(record.createdAt)}</strong><span>${record.scope === 'hairline-crown' ? '이마·정수리' : '이마'} · ${record.note ? noteLabels[record.note] : '메모 없음'}</span><small>${formatDate(record.expiresAt)} 삭제 예정</small></span><span class="record-score">${record.score ?? '—'}${record.score === null ? '' : '<small>%</small>'}</span><span class="record-chevron">›</span></button>`).join('');
+     const comparison = latest && comparable ? `<div class="comparison-card"><b>같은 부위 · 같은 규칙 기록 비교</b><p>${formatDate(comparable.createdAt)}과 ${formatDate(latest.createdAt)} 기록이에요.</p><label><input type="checkbox" id="condition-confirm"> 조명·각도·머리 상태도 비슷하게 촬영했어요.</label><div class="comparison-details" id="comparison-details" hidden><div class="comparison-switch"><button class="selected" data-compare-src="${core.escapeHtml(latest.thumbnailUrl)}" data-compare-record="${latest.id}" data-compare-label="현재 사진">현재</button><button data-compare-src="${core.escapeHtml(comparable.thumbnailUrl)}" data-compare-record="${comparable.id}" data-compare-label="이전 사진">이전</button></div><img class="comparison-photo" id="comparison-photo" src="${core.escapeHtml(latest.thumbnailUrl)}" alt="현재 기록 사진"><p class="comparison-result">${latest.score - comparable.score > 0 ? '+' : ''}${latest.score - comparable.score}%p</p></div><p class="fine">사진 지수 차이이며 실제 모발 증감이나 관리 효과를 뜻하지 않아요.</p></div>` : '';
+     app.innerHTML = view('diary diary-scroll', `${brand()}<div class="diary-heading"><div><div class="step">최근 30일</div><h2>내 머리 변천사</h2></div><img class="tossasset" src="/assets/toss-record.svg" alt=""></div><p class="desc">기억으로 우기지 말고, 사진으로 보자.</p>${latest ? `<div class="diary-overview"><div><span>최근 사진 지수</span><strong>${latest.score ?? '—'}${latest.score === null ? '' : '<small>%</small>'}</strong></div><div class="diary-change"><span>${latest.scope === 'hairline-crown' ? '이마·정수리' : '이마'} 기준</span><strong>${records.length}건</strong></div></div>${comparison}` : '<div class="records-empty"><img src="/assets/toss-record.svg" alt=""><h2>아직 쌓인 기록이 없어요.</h2><p>첫 사진을 남기면 여기서 다시 볼 수 있어요.</p></div>'}<div class="diary-list-heading"><h3>쌓인 기록</h3><span>${records.length}건</span></div><div class="record-list">${list}</div><div class="records-actions"><button class="primary" data-nav="consent">오늘 사진 남기기</button></div><div class="account-panel"><button data-action="logout">로그아웃</button><button class="delete-account" data-action="delete-account">계정 탈퇴</button></div>`);
+     app.scrollTop = restoreScroll; scheduleRecordsMediaRefresh();
+   }
+ 
+   function scheduleRecordsMediaRefresh() {
++    const token = captureView();
+     clearTimeout(state.mediaTimer);
+     const delay = core.mediaRefreshDelay(state.records.map(record => record.thumbnailUrl));
+     if (delay === null) return;
+     state.mediaTimer = setTimeout(async () => {
+       try {
+         const payload = await api('/api/records');
++        if (!isCurrentView(token)) return;
+         state.records = payload.records.sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
+         for (const record of state.records) {
+           const thumbnail = app.querySelector(`[data-record-thumb="${record.id}"]`);
+           if (thumbnail) thumbnail.src = record.thumbnailUrl;
+           const compare = app.querySelector(`[data-compare-record="${record.id}"]`);
+           if (compare) compare.dataset.compareSrc = record.thumbnailUrl;
+         }
+         const activeCompare = app.querySelector('[data-compare-src].selected');
+         const comparisonPhoto = document.getElementById('comparison-photo');
+         if (activeCompare && comparisonPhoto) comparisonPhoto.src = activeCompare.dataset.compareSrc;
+         scheduleRecordsMediaRefresh();
+       }
+-      catch { state.mediaTimer = setTimeout(scheduleRecordsMediaRefresh, 3000); }
++      catch { if (isCurrentView(token)) state.mediaTimer = setTimeout(scheduleRecordsMediaRefresh, 3000); }
+     }, Math.min(delay,50_000));
+   }
+ 
+   function askConfirm(title, message, action) {
+     document.getElementById('confirm-title').textContent = title;
+     document.getElementById('confirm-message').textContent = message;
+-    state.confirmAction = action; confirmDialog.showModal();
+-  }
+-
+-  async function deleteCurrent() {
+-    try { await api(`/api/analyses/${state.analysisId}`, {method:'DELETE'}); showToast('사진과 결과를 삭제했어요.'); state.analysisId = null; state.authenticated ? loadRecords() : renderLanding(); }
+-    catch (error) { showToast(error.message); }
++    const token = captureView();
++    state.confirmAction = () => { if (token.generation === state.viewGeneration) return action(token.id); };
++    confirmDialog.showModal();
++  }
++
++  function resumeResultTimers() {
++    const data = state.currentEnvelope?.report || state.currentEnvelope?.teaser;
++    if (!data || !['report','teaser'].includes(state.route)) return;
++    startCarousel(data.photos); scheduleMediaRefresh(data);
++    if (state.route === 'report' && data.character?.status === 'pending') characterPoller.start(data.id);
++  }
++
++  async function deleteCurrent(id) {
++    stopTimers();
++    const token = captureView();
++    try {
++      await api(`/api/analyses/${id}`, {method:'DELETE'});
++      if (!isCurrentView(token) || state.analysisId !== id) return;
++      showToast('사진과 결과를 삭제했어요.'); state.analysisId = null;
++      state.authenticated ? loadRecords() : renderLanding();
++    } catch (error) { if (isCurrentView(token)) { showToast(error.message); resumeResultTimers(); } }
++  }
++
++  async function revokeShare(id) {
++    stopTimers();
++    const token = captureView();
++    try {
++      await api(`/api/analyses/${id}/share`, {method:'DELETE'});
++      if (!isCurrentView(token)) return;
++      showToast('기존 공유 링크를 취소했어요.');
++    } catch (error) { if (isCurrentView(token)) showToast(error.message); }
++    finally { if (isCurrentView(token)) resumeResultTimers(); }
++  }
++
++  async function endSession(path, message) {
++    state.authenticated = false; state.admin = false; state.analysisId = null; state.records = [];
++    renderLanding();
++    const token = captureView();
++    try {
++      await api(path, {method:path === '/auth/logout' ? 'POST' : 'DELETE'});
++      if (!isCurrentView(token)) return;
++      state.authenticated = false; state.admin = false; state.analysisId = null; state.records = [];
++      showToast(message); renderLanding();
++    } catch (error) { if (isCurrentView(token)) showToast(error.message); }
+   }
+ 
+   async function reuseAnswers() {
+-    try {
+-      const payload = await api(`/api/analyses/${state.analysisId}/answers`);
++    const token = captureView();
++    try {
++      const payload = await api(`/api/analyses/${token.id}/answers`);
++      if (!isCurrentView(token)) return;
+       askConfirm('이전 답변을 다시 쓸까요?', '가족력과 최근 변화가 지금도 맞는지 질문 화면에서 다시 확인해야 해요. 새 사진에는 자동 제출하지 않습니다.', () => {
+         state.pendingReusedAnswers = payload.answers; state.consents = {}; renderConsent();
+       });
+-    } catch (error) { showToast(error.message); }
++    } catch (error) { if (isCurrentView(token)) showToast(error.message); }
+   }
+ 
+   async function boot() {
++    const token = captureView();
+     const route = core.routeFromPath(location.pathname);
+     const authResult = new URL(location.href).searchParams.get('auth');
+     try {
+       // The first API response establishes the guest cookie. Keep these sequential
+       // so two first-load requests cannot mint competing guest identities.
+       const config = await api('/api/config');
++      if (!isCurrentView(token)) return;
+       const session = await api('/api/session');
++      if (!isCurrentView(token)) return;
+       state.config = config; state.authenticated = session.authenticated;
+       if (config.kakaoJavaScriptKey && window.Kakao && !window.Kakao.isInitialized()) window.Kakao.init(config.kakaoJavaScriptKey);
+       if (state.authenticated) {
+         const adminSession = await api('/api/admin/session').catch(() => null);
++        if (!isCurrentView(token)) return;
+         state.admin = adminSession?.admin === true;
+       }
+       const authMessage = core.authResultMessage(authResult);
+       if (authMessage) {
+         const loginMessage = document.getElementById('login-message');
+         loginMessage.textContent = authMessage; loginMessage.hidden = false;
+         showToast(authMessage);
+       }
+-    } catch { showToast('서비스 설정을 불러오지 못했어요.'); }
++    } catch { if (!isCurrentView(token)) return; showToast('서비스 설정을 불러오지 못했어요.'); }
++    if (!isCurrentView(token)) return;
+     if (authResult) {
+       const clean = new URL(location.href); clean.searchParams.delete('auth');
+       history.replaceState({}, '', `${clean.pathname}${clean.search}${clean.hash}`);
+     }
+     if (route.name === 'result') loadResult(route.id);
+     else if (route.name === 'records') loadRecords();
+     else renderLanding({replace: route.name !== 'landing'});
+   }
+@@ -556,27 +641,31 @@
+   document.addEventListener('click', event => {
+     const link = event.target.closest('[data-nav]');
+     if (link) {
+       event.preventDefault(); const target = link.dataset.nav;
+       if (target === 'landing') renderLanding();
+       if (target === 'consent') { if (state.route === 'landing') emitEvent('participation_clicked', null); state.consents = {}; state.pendingReusedAnswers = null; renderConsent(); }
+       if (target === 'records') {
+         state.recordsScroll = state.route === 'report' ? state.recordsScroll : 0;
+-        Promise.resolve(state.noteSavePromise).then(() => loadRecords({restoreScroll:state.recordsScroll}));
++        const pendingNote = state.noteSavePromise;
++        stopTimers(); state.route = 'loading-records';
++        const token = captureView();
++        app.innerHTML = view('diary diary-scroll', '<div class="inline-status">기록을 불러오고 있어요.</div>');
++        Promise.resolve(pendingNote).then(() => { if (isCurrentView(token)) loadRecords({restoreScroll:state.recordsScroll}); });
+       }
+       return;
+     }
+     const button = event.target.closest('button'); if (!button) return;
+     if (button.dataset.answerKey) {
+       const key = button.dataset.answerKey; state.answers = core.clearFrom(state.answers,key); state.answers[key] = button.dataset.answerValue; state.answers = core.sanitizeAnswers(state.answers); state.editingQuestion = null; renderQuestions(); return;
+     }
+     if (button.dataset.editQuestion) { state.editingQuestion = button.dataset.editQuestion; renderQuestions(); return; }
+     if (button.dataset.recordId) { state.recordsScroll = app.scrollTop; loadResult(button.dataset.recordId,{fromRecords:true}); return; }
+-    if (button.dataset.feedback) { api(`/api/analyses/${state.analysisId}/feedback`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({helpful:button.dataset.feedback==='true'})}).then(()=>showToast('의견을 남겼어요. 고마워요.')).catch(error=>showToast(error.message)); return; }
++    if (button.dataset.feedback) { const token = captureView(); api(`/api/analyses/${state.analysisId}/feedback`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({helpful:button.dataset.feedback==='true'})}).then(()=>{if (isCurrentView(token)) showToast('의견을 남겼어요. 고마워요.');}).catch(error=>{if (isCurrentView(token)) showToast(error.message);}); return; }
+     switch (button.dataset.action) {
+       case 'create-analysis': createAnalysis(); break;
+       case 'pick-camera': document.getElementById('camera-input').click(); break;
+       case 'pick-gallery': document.getElementById('gallery-input').click(); break;
+       case 'retake': renderCapture(state.capturePart); break;
+       case 'retake-hairline': renderCapture('hairline'); break;
+       case 'capture-crown': renderCapture('crown'); break;
+       case 'capture-back': state.capturePart === 'crown' ? renderOptional() : renderConsent(); break;
+@@ -592,20 +681,20 @@
+       case 'close-login': loginDialog.close(); break;
+       case 'share': emitEvent(core.telemetryEvent('share_click')); if (!sendKakaoShare()) openShareFallback(); break;
+       case 'share-retry': emitEvent(core.telemetryEvent('share_click')); if (!sendKakaoShare()) showToast('카카오 공유를 사용할 수 없어 링크 복사를 이용해주세요.'); break;
+       case 'copy-share': emitEvent(core.telemetryEvent('share_click')); copyShare(); break;
+       case 'close-share-dialog': shareDialog.close(); break;
+       case 'retry-character': retryCharacter(); break;
+       case 'save-note': saveNote(); break;
+       case 'reuse-answers': reuseAnswers(); break;
+-      case 'revoke-share': askConfirm('공유 링크를 취소할까요?','기존 링크는 더 이상 열리지 않지만 상대가 이미 저장한 사본은 회수되지 않아요.',async()=>{try{await api(`/api/analyses/${state.analysisId}/share`,{method:'DELETE'});state.shareSnapshot=null;state.sharePromise=null;showToast('기존 공유 링크를 취소했어요.');}catch(error){showToast(error.message);}}); break;
++      case 'revoke-share': askConfirm('공유 링크를 취소할까요?','기존 링크는 더 이상 열리지 않지만 상대가 이미 저장한 사본은 회수되지 않아요.',revokeShare); break;
+       case 'delete-current': askConfirm('이 기록을 삭제할까요?','사진, 답변, 결과 접근이 바로 차단됩니다. 삭제한 기록은 되돌릴 수 없어요.',deleteCurrent); break;
+-      case 'logout': askConfirm('로그아웃할까요?','이 브라우저의 로그인 상태를 종료합니다.',async()=>{try{await api('/auth/logout',{method:'POST'});state.authenticated=false;showToast('로그아웃했어요.');renderLanding();}catch(error){showToast(error.message);}}); break;
+-      case 'delete-account': askConfirm('계정을 탈퇴할까요?','모든 사진과 기록의 접근을 차단하고 계정을 삭제합니다. 되돌릴 수 없어요.',async()=>{try{await api('/api/account',{method:'DELETE'});state.authenticated=false;showToast('계정 탈퇴를 요청했어요.');renderLanding();}catch(error){showToast(error.message);}}); break;
++      case 'logout': askConfirm('로그아웃할까요?','이 브라우저의 로그인 상태를 종료합니다.',()=>endSession('/auth/logout','로그아웃했어요.')); break;
++      case 'delete-account': askConfirm('계정을 탈퇴할까요?','모든 사진과 기록의 접근을 차단하고 계정을 삭제합니다. 되돌릴 수 없어요.',()=>endSession('/api/account','계정 탈퇴를 요청했어요.')); break;
+       case 'confirm-cancel': state.confirmAction=null; confirmDialog.close(); break;
+       case 'confirm-ok': { const action=state.confirmAction;state.confirmAction=null;confirmDialog.close();Promise.resolve(action?.()).catch(error=>showToast(error.message)); break; }
+     }
+   });
+ 
+   document.addEventListener('change', event => {
+     if (event.target.matches('#camera-input,#gallery-input')) onFile(event.target.files?.[0]);
+     if (event.target.dataset.consent) {
+@@ -632,11 +721,11 @@
+     if (state.shareFromLogin) { state.shareFromLogin = false; loginDialog.showModal(); }
+   });
+   window.addEventListener('popstate', () => {
+     const route = core.routeFromPath(location.pathname);
+     if (route.name === 'result') loadResult(route.id,{fromRecords:false});
+     else if (route.name === 'records') loadRecords({restoreScroll:state.recordsScroll});
+     else renderLanding({replace:true});
+   });
+-  window.addEventListener('pagehide', releasePreview);
++  window.addEventListener('pagehide', () => { stopTimers(); releasePreview(); });
+   boot();
+ })();
+NOTE: scripts/vercel-account.mjs was not in the supplied baseline; full current content follows.
+--- baseline/scripts/vercel-account.mjs
++++ current/scripts/vercel-account.mjs
+@@ -0,0 +1,50 @@
++// Public target identifiers only. Private CLI auth never leaves .vercel/account.
++import {readFileSync,existsSync} from 'node:fs';
++import {execFileSync} from 'node:child_process';
++import {resolve,dirname} from 'node:path';
++import {fileURLToPath,pathToFileURL} from 'node:url';
++export const VERCEL_TARGET=Object.freeze({
++ email:'ym5373@gachon.ac.kr',userId:'seJt7FFls0sDspdYfcS1kxEQ',username:'0mininseoul',
++ scope:'0minseouls-projects',teamId:'team_USVQhzAzs57gIGsmuHIRKv3f',
++ project:'hair-loss-diagnostic',projectId:'prj_p18qAtA4P5N0iGsJkGE28ldt3VW7',
++ origin:'https://hair-loss-diagnostic.vercel.app',
++});
++const repository=resolve(dirname(fileURLToPath(import.meta.url)),'..');
++export function createVercelBoundary({cwd=repository,exec=execFileSync,env=process.env,
++ readLink=()=>JSON.parse(readFileSync(resolve(cwd,'.vercel/project.json'),'utf8')),
++ hasAuth=()=>existsSync(resolve(cwd,'.vercel/account/auth.json'))}={}) {
++ const authDirectory=resolve(cwd,'.vercel/account');
++ // Ignore inherited CLI identity/routing controls, including caller tokens.
++ const cliEnv=Object.fromEntries(Object.entries(env).filter(([key])=>!key.startsWith('VERCEL_')));
++ function invoke(args,input){
++  try{return exec('vercel',[...args,'--global-config',authDirectory,'--scope',VERCEL_TARGET.scope],{
++   cwd,env:cliEnv,input,encoding:'utf8',stdio:['pipe','pipe','pipe'],maxBuffer:4*1024*1024,
++  });}catch{throw new Error('Repository Vercel operation failed; CLI output withheld.');}
++ }
++ function verify(){
++  if(!hasAuth())throw new Error('Repository Vercel authentication is missing.');
++  const link=readLink();
++  if(link.projectId!==VERCEL_TARGET.projectId||link.orgId!==VERCEL_TARGET.teamId)throw new Error('Repository Vercel link mismatch.');
++  let user,team,project;
++  try{
++   user=JSON.parse(invoke(['api','/v2/user'])).user;
++   team=JSON.parse(invoke(['api',`/v2/teams/${VERCEL_TARGET.teamId}`]));
++   project=JSON.parse(invoke(['api',`/v9/projects/${VERCEL_TARGET.projectId}`]));
++  }catch{throw new Error('Repository Vercel identity readback failed.');}
++  if(user?.id!==VERCEL_TARGET.userId||user.email!==VERCEL_TARGET.email||user.username!==VERCEL_TARGET.username||
++   team?.id!==VERCEL_TARGET.teamId||team.slug!==VERCEL_TARGET.scope||project?.id!==VERCEL_TARGET.projectId||
++   project.name!==VERCEL_TARGET.project||project.accountId!==VERCEL_TARGET.teamId)throw new Error('Repository Vercel account/team/project mismatch.');
++ }
++ function run(args,{input}={}){
++  if(!Array.isArray(args)||!['deploy','inspect','ls','list','env','build','pull'].includes(args[0])||
++   args.some(a=>typeof a!=='string'||/^(?:--(?:token|scope|team|project|name|global-config|local-config|cwd|debug)(?:=|$)|-[tSAQd](?:$|[^-]))/.test(a)))throw new Error('Unsupported Vercel command or identity override.');
++  if(args[0]==='env'&&!['add','ls','list','pull','rm','remove','update'].includes(args[1]))throw new Error('Unsupported Vercel environment operation.');
++  if(args[0]==='deploy'&&args.slice(1).some(a=>!['--prod','--yes','--force','--prebuilt','--archive=tgz'].includes(a)))throw new Error('Only deployment of the verified repository link is allowed.');
++  verify();return invoke(args,input);
++ }
++ return Object.freeze({verify,run});
++}
++if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
++ try{createVercelBoundary().run(process.argv.slice(2));console.log('Repository Vercel command completed.');}
++ catch(error){console.error(error.message);process.exitCode=1;}
++}
+--- baseline/scripts/vercel-env.mjs
++++ current/scripts/vercel-env.mjs
+@@ -1,27 +1,29 @@
+ // Explicit production-only upload of runtime configuration. Never uploads management credentials.
+ import {readFileSync,writeFileSync,chmodSync} from 'node:fs';
+ import {parseEnv} from 'node:util';
+-import {execFileSync} from 'node:child_process';
++import {createVercelBoundary,VERCEL_TARGET} from './vercel-account.mjs';
+ import {randomBytes} from 'node:crypto';
+-const expected='prj_p18qAtA4P5N0iGsJkGE28ldt3VW7',scope='ascentums-projects';
++const expected=VERCEL_TARGET.projectId;
++const boundary=createVercelBoundary();
+ const args=process.argv.slice(2);
+ if(!args.includes(`--project=${expected}`)||args.some(a=>![`--project=${expected}`,'--apply','--with-app-url','--integration'].includes(a)))throw new Error('Explicit repository Vercel project required.');
+ const link=JSON.parse(readFileSync('.vercel/project.json','utf8'));
+-if(link.projectId!==expected||link.orgId!=='team_wJPDf1Wo2hrnB1ytDgDQgXxY')throw new Error('Vercel link mismatch.');
++if(link.projectId!==expected||link.orgId!==VERCEL_TARGET.teamId)throw new Error('Vercel link mismatch.');
+ let source=readFileSync('.env.local','utf8');const env=parseEnv(source);
+ const keys=['SUPABASE_URL','SUPABASE_PUBLISHABLE_KEY','SUPABASE_SECRET_KEY','GOOGLE_CLOUD_PROJECT','GOOGLE_CLOUD_LOCATION','VERTEX_MODEL','OPENAI_API_KEY','OPENAI_IMAGE_MODEL','KAKAO_JAVASCRIPT_KEY','IP_HASH_SECRET','VERTEX_SERVICE_ACCOUNT','GCP_PROJECT_NUMBER','GCP_WORKLOAD_IDENTITY_POOL_ID','GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID','AMPLITUDE_API_KEY','AMPLITUDE_SECRET_KEY','AMPLITUDE_REGION','AMPLITUDE_PROJECT_ID','AMPLITUDE_DASHBOARD_URL','AMPLITUDE_FUNNEL_CHART_URL','AMPLITUDE_VISITOR_CHART_URL','AMPLITUDE_SOURCE_CHART_URL'];
+ const values=Object.fromEntries(keys.filter(k=>env[k]).map(k=>[k,env[k]]));
+ Object.assign(values,{NODE_ENV:'production',DEMO_MODE:'false',DEMO_ADMIN_ENABLED:'false',DAILY_ANALYSIS_LIMIT:'3',DAILY_IP_ANALYSIS_LIMIT:'12',MAX_DAILY_AI_JOBS:'100'});
+ // A server-side metrics label only: this does not relax the production runtime.
+ values.SERVICE_ENVIRONMENT=args.includes('--integration')?'integration':'production';
+ if(env.ADMIN_USER_IDS)values.ADMIN_USER_IDS=env.ADMIN_USER_IDS;
+ if(args.includes('--with-app-url')){
+- const url=new URL(env.PRODUCTION_APP_URL||'');if(url.protocol!=='https:'||!url.hostname.endsWith('.vercel.app')||url.pathname!=='/'||url.search||url.hash)throw new Error('Verified PRODUCTION_APP_URL required.');values.APP_URL=url.origin;
++ const url=new URL(env.PRODUCTION_APP_URL||'');if(url.origin!==VERCEL_TARGET.origin||url.pathname!=='/'||url.search||url.hash)throw new Error('Verified PRODUCTION_APP_URL required.');values.APP_URL=url.origin;
+ }
+ values.CRON_SECRET=env.CRON_SECRET||'GENERATED_ON_APPLY';
+ if(!args.includes('--apply')){console.log(JSON.stringify({mode:'plan-only',project:expected,environment:'production',keys:Object.keys(values),secretValuesPrinted:false,excluded:['SUPABASE_ACCESS_TOKEN','SUPABASE_DB_PASSWORD','KAKAO_REST_API_KEY','KAKAO_CLIENT_SECRET','personal ADC']},null,2));process.exit(0);}
++boundary.verify();
+ if(!env.CRON_SECRET){values.CRON_SECRET=randomBytes(32).toString('base64url');source+='\nCRON_SECRET='+values.CRON_SECRET+'\n';writeFileSync('.env.local',source,{mode:0o600});chmodSync('.env.local',0o600);}
+ for(const [key,value] of Object.entries(values)){
+- try{execFileSync('vercel',['env','add',key,'production','--sensitive','--force','--yes','--scope',scope],{input:value,encoding:'utf8',stdio:['pipe','pipe','pipe']});console.log(`${key}: stored in production`);}
++ try{boundary.run(['env','add',key,'production','--sensitive','--force','--yes'],{input:value});console.log(`${key}: stored in production`);}
+  catch{throw new Error(`Vercel environment update failed for ${key}; value not printed.`);}
+ }
+--- baseline/scripts/vercel-vertex-identity.mjs
++++ current/scripts/vercel-vertex-identity.mjs
+@@ -1,16 +1,17 @@
+ // Repository-scoped Vercel federation. Plan-only by default; never creates private keys.
+ import {execFileSync} from 'node:child_process';
++import {VERCEL_TARGET} from './vercel-account.mjs';
+ const project='gen-lang-client-0311522474', projectNumber='919163272964';
+ const developer='ascentumf4@gmail.com';
+ const serviceAccount=`hair-loss-vertex@${project}.iam.gserviceaccount.com`;
+ const pool='hair-loss-vercel',provider='vercel-production';
+-const team='ascentums-projects',teamId='team_wJPDf1Wo2hrnB1ytDgDQgXxY';
+-const vercelProject='hair-loss-diagnostic',vercelProjectId='prj_p18qAtA4P5N0iGsJkGE28ldt3VW7';
++const team=VERCEL_TARGET.scope,teamId=VERCEL_TARGET.teamId;
++const vercelProject=VERCEL_TARGET.project,vercelProjectId=VERCEL_TARGET.projectId;
+ const issuer=`https://oidc.vercel.com/${team}`;
+ const subject=`owner:${team}:project:${vercelProject}:environment:production`;
+ const audience=`https://iam.googleapis.com/projects/${projectNumber}/locations/global/workloadIdentityPools/${pool}/providers/${provider}`;
+ const condition=`assertion.sub == '${subject}' && assertion.owner_id == '${teamId}' && assertion.project_id == '${vercelProjectId}' && assertion.environment == 'production'`;
+ const principal=`principal://iam.googleapis.com/projects/${projectNumber}/locations/global/workloadIdentityPools/${pool}/subject/${subject}`;
+ const plan={project,projectNumber,serviceAccount,pool,provider,issuer,audience,condition,principal,role:'roles/iam.workloadIdentityUser',jsonKeys:false,otherProjectAccess:false};
+ const args=process.argv.slice(2);
+ if(!args.includes(`--project=${project}`)||args.some(a=>![`--project=${project}`,'--apply'].includes(a)))throw new Error('Explicit repository project required; unsupported argument.');
+--- baseline/server/admin.mjs
++++ current/server/admin.mjs
+@@ -14,14 +14,30 @@
+   app.use('/api/admin',(req,_res,next)=>{if(!req.identity.userId)return next(new AppError('LOGIN_REQUIRED','로그인 후 확인해주세요.',401));if(!isAdmin(req.identity,config))return next(new AppError('ADMIN_REQUIRED','관리자 권한이 필요해요.',403));next();});
+   const active=async id=>{if(!isUuid(id))throw missing();const a=await store.get(id);if(!a||a.deletedAt||Date.parse(a.expiresAt)<=store.clock()||a.userId&&!await ops.userAllowed(a.userId))throw missing();return a;};
+   const mediaUrl=(req,a,path)=>{const expires=Math.min(store.clock()+60000,Date.parse(a.expiresAt)),signature=createHmac('sha256',store.signingKey).update(`admin:${req.identity.userId}:${path}:${expires}`).digest('hex');return `/api/admin/media?analysisId=${a.id}&path=${encodeURIComponent(path)}&expires=${expires}&signature=${signature}`;};
+   app.get('/api/admin/overview',async(req,res)=>{const window=windowFor(req.query.days,store.clock());res.json({window,...await ops.overview(window),dailyJobCap:config.maxJobs,dailyJobCapTimezone:'UTC',providers:{vertex:{configured:!!config.env.GOOGLE_CLOUD_PROJECT&&!!config.env.VERTEX_MODEL,model:config.vertexModel},openai:{configured:!!config.env.OPENAI_API_KEY,model:config.env.OPENAI_IMAGE_MODEL||'gpt-image-2.5-flare'}},demo:config.demo});});
+   for(const kind of ['jobs','analyses'])app.get(`/api/admin/${kind}`,async(req,res)=>{const p=pagination(req.query),filters={};if(req.query.status){const statuses=kind==='jobs'?['pending','running','done','failed','cancelled']:['collecting','analyzing','awaiting_answers','ready','retake','failed'];if(!statuses.includes(req.query.status))throw new AppError('INVALID_FILTER','상태 필터를 확인해주세요.');filters.status=req.query.status;}if(req.query.analysisId){if(!isUuid(req.query.analysisId))throw new AppError('INVALID_FILTER','분석 ID를 확인해주세요.');filters.analysisId=req.query.analysisId;}const result=await ops.list(kind,p,filters);res.json({...result,items:result.items.map(kind==='jobs'?jobDto:analysisSummary)});});
+   app.get('/api/admin/users',async(req,res)=>{const p=pagination(req.query);if(req.query.userId&&!isUuid(req.query.userId))throw new AppError('INVALID_FILTER','회원 ID를 확인해주세요.');if(req.query.search||req.query.email)throw new AppError('INVALID_FILTER','회원 UUID로 조회해주세요.');res.json(await ops.listUsers(p,req.query.userId));});
+   app.get('/api/admin/users/:id',async(req,res)=>{if(!isUuid(req.params.id))throw missing();const p=pagination(req.query),users=await ops.listUsers({...p,page:1,offset:0},req.params.id);if(!users.items.length)throw missing();const analyses=await ops.list('analyses',p,{userId:req.params.id});const auditId=await ops.audit(req.identity.userId,'user_detail',req.params.id,'success');res.json({user:users.items[0],analyses:{...analyses,items:analyses.items.map(analysisSummary)},auditId});});
+   app.get('/api/admin/analyses/:id',async(req,res)=>{const a=await active(req.params.id);const photos=(a.photos||[]).map(p=>({part:p.part,url:mediaUrl(req,a,p.path),thumbnailUrl:mediaUrl(req,a,p.thumbnailPath)}));const report=a.report?{...pick(a.report,['id','createdAt','expiresAt','scope','roast','score','hairlineScore','crownScore','expectedAge','expectedAgeLabel','age','sections','ruleVersion']),character:{...pick(a.report.character,['status','copy']),...(a.report.character?.status==='ready'&&a.report.character?.path?{url:mediaUrl(req,a,a.report.character.path)}:{})}}:null;const auditId=await ops.audit(req.identity.userId,'analysis_detail',a.id,'success');await active(a.id);res.json({analysis:{...analysisSummary(a),answers:a.answers?pick(a.answers,['age','change','symptoms','trigger','father','fatherAge','maternal','relatives','care','careSince']):null,report,photos},auditId});});
+-  app.get('/api/admin/media',async(req,res)=>{const a=await active(req.query.analysisId),{path,expires,signature}=req.query;if(typeof path!=='string'||typeof signature!=='string'||!Number.isSafeInteger(Number(expires))||Number(expires)<=store.clock()||Number(expires)>store.clock()+60000||![(a.report?.character?.path),...(a.photos||[]).flatMap(p=>[p.path,p.thumbnailPath])].includes(path))throw missing();const expected=createHmac('sha256',store.signingKey).update(`admin:${req.identity.userId}:${path}:${expires}`).digest('hex');if(!/^[0-9a-f]{64}$/.test(signature)||!timingSafeEqual(Buffer.from(expected),Buffer.from(signature)))throw missing();const bytes=await store.readObject(path);await ops.audit(req.identity.userId,'analysis_media',a.id,'success');const current=await active(a.id);if(![current.report?.character?.path,...(current.photos||[]).flatMap(p=>[p.path,p.thumbnailPath])].includes(path))throw missing();res.type('image/webp').send(bytes);});
++  app.get('/api/admin/media',async(req,res)=>{
++    const a=await active(req.query.analysisId);
++    const {path,expires,signature}=req.query;
++    const allowedPaths=[a.report?.character?.path,...(a.photos||[]).flatMap(p=>[p.path,p.thumbnailPath])];
++    if(typeof path!=='string'||typeof signature!=='string'||!Number.isSafeInteger(Number(expires))||
++      Number(expires)<=store.clock()||Number(expires)>store.clock()+60000||!allowedPaths.includes(path))throw missing();
++    const expected=createHmac('sha256',store.signingKey)
++      .update(`admin:${req.identity.userId}:${path}:${expires}`).digest('hex');
++    if(!/^[0-9a-f]{64}$/.test(signature)||!timingSafeEqual(Buffer.from(expected),Buffer.from(signature)))throw missing();
++    const bytes=await store.readObject(path);
++    await ops.audit(req.identity.userId,'analysis_media',a.id,'success');
++    // Deletion or photo replacement during the fetch must revoke these bytes.
++    const current=await active(a.id);
++    const currentPaths=[current.report?.character?.path,...(current.photos||[]).flatMap(p=>[p.path,p.thumbnailPath])];
++    if(!currentPaths.includes(path))throw missing();
++    res.type('image/webp').send(bytes);
++  });
+   for(const action of ['delete','revoke_share'])app.delete(`/api/admin/analyses/:id${action==='revoke_share'?'/share':''}`,async(req,res)=>{const id=req.params.id;if(!isUuid(id))throw missing();await ops.audit(req.identity.userId,action,id,'started');try{await active(id);if(action==='delete'){await store.modify(id,a=>{if(a.deletedAt)return;a.deletedAt=new Date(store.clock()).toISOString();a.generation++;});await ops.unlink(id);await store.revokeShares(id);}else await store.revokeShares(id);const auditId=await ops.audit(req.identity.userId,action,id,'success');res.status(action==='delete'?202:200).json({status:action==='delete'?'deletion_pending':'revoked',accessBlocked:action==='delete',auditId});}catch(error){await ops.audit(req.identity.userId,action,id,'failed');throw error;}});
+   app.get('/api/admin/ai-usage',async(req,res)=>{const window=windowFor(req.query.days,store.clock());res.json({window,...await ops.usage(window),currency:'USD',estimated:true,invoiceConnected:false,demoExcluded:true});});
+   app.get('/api/admin/ai-requests',async(req,res)=>{const p=pagination(req.query),window=windowFor(req.query.days,store.clock()),filters={from:window.from,to:window.to};if(req.query.analysisId){if(!isUuid(req.query.analysisId))throw new AppError('INVALID_FILTER','분석 ID를 확인해주세요.');filters.analysisId=req.query.analysisId;}if(req.query.status){if(!['pending','response_received','succeeded','failed','ambiguous'].includes(req.query.status))throw new AppError('INVALID_FILTER','상태 필터를 확인해주세요.');filters.status=req.query.status;}const result=await ops.list('requests',p,filters);res.json({...result,items:result.items.map(requestDto),window});});
+   app.get('/api/admin/analytics',async(req,res)=>{const {days}=windowFor(req.query.days,store.clock());const state=await ops.eventStatus();res.json({...await analytics(days),ingestion:{configured:!!config.env.AMPLITUDE_API_KEY&&!config.demo,queryConfigured:!!config.env.AMPLITUDE_API_KEY&&!!config.env.AMPLITUDE_SECRET_KEY&&!config.demo,schemaVersion:'1',...state,oldestPendingAgeSeconds:state.oldestPendingAt?Math.max(0,Math.floor((store.clock()-Date.parse(state.oldestPendingAt))/1000)):null}});});
+ }
+--- baseline/server/amplitude.mjs
++++ current/server/amplitude.mjs
+@@ -4,11 +4,76 @@
+ const hosts=config=>ENDPOINTS[config.env.AMPLITUDE_REGION||'US'];
+ export async function drainEvents({store,config,fetchImpl=globalThis.fetch}){if(config.demo||!config.env.AMPLITUDE_API_KEY)return 0;const ops=operations(store),rows=await ops.claimEvents();if(!rows.length)return 0;let status='pending',error=null;try{const response=await fetchImpl(hosts(config).ingest,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:config.env.AMPLITUDE_API_KEY,events:rows.map(r=>r.payload)}),signal:AbortSignal.timeout(10000),redirect:'error'});if(response.ok){const body=await response.json();if(body.code===200&&body.events_ingested===rows.length)status='sent';else {status='failed';error='invalid_response';}}else {error=response.status===429?'rate_limited':response.status>=500?'provider_unavailable':'rejected';status=response.status===429||response.status>=500?'pending':'failed';}}catch(e){error=e.name==='TimeoutError'?'timeout':'network';}await ops.finishEvents(rows,status,error);return rows.length;}
+ const count=n=>Number.isSafeInteger(n)&&n>=0;
+ const shape=()=>{const error=new Error('Analytics response shape unavailable');error.code='incompatible_response';throw error;};
+ export function parseSegmentation(body,{grouped=false}={}){const d=body?.data;if(!d||!Array.isArray(d.series)||!Array.isArray(d.xValues)||!Array.isArray(d.seriesLabels)||!Array.isArray(d.seriesCollapsed)||d.series.length!==d.seriesLabels.length||d.series.length!==d.seriesCollapsed.length||d.series.length>100||d.xValues.length>31||!d.xValues.every(v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)))return shape();if(!grouped&&d.series.length>1)return shape();const groups=d.series.map((values,i)=>{if(!Array.isArray(values)||values.length!==d.xValues.length||!values.every(count))return shape();const collapsed=d.seriesCollapsed[i];if(!Array.isArray(collapsed)||collapsed.length!==1||!count(collapsed[0]?.value))return shape();const label=d.seriesLabels[i];const safeLabel=grouped?(Array.isArray(label)?label.at(-1):label):'landing_view';if(typeof safeLabel!=='string'&&typeof safeLabel!=='number')return shape();return {label:String(safeLabel).slice(0,128),uniqueUsers:collapsed[0].value,daily:d.xValues.map((date,j)=>({date,uniqueUsers:values[j]}))};});return {status:groups.some(g=>g.uniqueUsers>0)?'ok':'no_data',groups};}
+ export function parseFunnel(body){if(!Array.isArray(body?.data)||body.data.length>1)return shape();if(!body.data.length)return {status:'no_data',steps:FUNNEL.map(name=>({name,users:0,conversion:null,previousConversion:null}))};const d=body.data[0],raw=d.cumulativeRaw;if(!Array.isArray(raw)||raw.length!==5||!raw.every(count)||raw.some((n,i)=>i>0&&n>raw[i-1]))return shape();return {status:raw[0]?'ok':'no_data',steps:FUNNEL.map((name,i)=>({name,users:raw[i],conversion:raw[0]?raw[i]/raw[0]:null,previousConversion:i===0?(raw[0]?1:null):raw[i-1]?raw[i]/raw[i-1]:null}))};}
+ const event=name=>({event_type:name,filters:[{subprop_type:'event',subprop_key:'environment',subprop_op:'is',subprop_value:['production']}]});
+ const safeLink=value=>{try{const u=new URL(value);return u.protocol==='https:'&&['app.amplitude.com','analytics.eu.amplitude.com','amplitude.com'].includes(u.hostname)?u.href:null;}catch{return null;}};
+-export function createAnalytics(config,{fetchImpl=globalThis.fetch,clock=()=>Date.now()}={}){const cache=new Map();let active=0;const queue=[];async function limited(fn){if(active>=3)await new Promise(resolve=>queue.push(resolve));active++;try{return await fn();}finally{active--;queue.shift()?.();}}
+-  async function query(path,params){return limited(async()=>{const url=new URL(path,hosts(config).query);for(const [k,v] of params)url.searchParams.append(k,typeof v==='object'?JSON.stringify(v):String(v));try{const response=await fetchImpl(url,{headers:{Authorization:'Basic '+Buffer.from(config.env.AMPLITUDE_API_KEY+':'+config.env.AMPLITUDE_SECRET_KEY).toString('base64')},signal:AbortSignal.timeout(10000),redirect:'error'});if(!response.ok){const error=new Error();error.code=response.status===403?'forbidden':response.status===401?'unauthorized':response.status===429?'rate_limited':'provider_unavailable';throw error;}return await response.json();}catch(error){if(!error.code)error.code=error.name==='TimeoutError'?'timeout':'network';throw error;}});}
+-  return async days=>{const now=clock(),today=new Date(now).toISOString().slice(0,10),start=new Date(Date.parse(today+'T00:00:00Z')-(days-1)*86400000).toISOString().slice(0,10);const base={days,from:start,to:today,timezone:'unknown/project-default',dateSelectionTimezone:'UTC',environment:'production',region:config.env.AMPLITUDE_REGION||'US',source:'amplitude',projectId:config.env.AMPLITUDE_PROJECT_ID||null,conversionWindowSeconds:86400,links:{dashboard:safeLink(config.env.AMPLITUDE_DASHBOARD_URL),funnel:safeLink(config.env.AMPLITUDE_FUNNEL_CHART_URL),visitors:safeLink(config.env.AMPLITUDE_VISITOR_CHART_URL),sources:safeLink(config.env.AMPLITUDE_SOURCE_CHART_URL)}};if(config.demo)return {...base,status:'demo_disabled'};if(!config.env.AMPLITUDE_API_KEY||!config.env.AMPLITUDE_SECRET_KEY)return {...base,status:'not_configured'};const entry=cache.get(days);if(entry&&entry.until>now)return entry.promise;const promise=(async()=>{const date=[['start',start.replaceAll('-','')],['end',today.replaceAll('-','')],['i',1]];const definitions=[['visitors','events/segmentation',[...date,['e',event('landing_view')],['m','uniques']],parseSegmentation],['funnel','funnels',[...date,...FUNNEL.map(name=>['e',event(name)]),['mode','ordered'],['cs',86400]],parseFunnel],['sources','events/segmentation',[...date,['e',{...event('landing_view'),group_by:[{type:'event',value:'utm_source'}]}],['m','uniques'],['limit',100]],body=>parseSegmentation(body,{grouped:true})]];const result={...base,fetchedAt:new Date(clock()).toISOString()};await Promise.all(definitions.map(async([key,path,params,parse])=>{try{result[key]=parse(await query(path,params));}catch(error){result[key]={status:'error',error:error.code||'incompatible_response'};}}));result.status=definitions.some(([k])=>result[k].status==='error')?'partial_error':definitions.every(([k])=>result[k].status==='no_data')?'no_data':'ok';return result;})();cache.set(days,{until:now+60000,promise});return promise;};}
++export function createAnalytics(config,{fetchImpl=globalThis.fetch,clock=()=>Date.now()}={}) {
++  const cache=new Map();
++  let active=0;
++  const queue=[];
++  async function limited(fn) {
++    if(active>=3)await new Promise(resolve=>queue.push(resolve));
++    active++;
++    try { return await fn(); }
++    finally { active--;queue.shift()?.(); }
++  }
++  async function query(path,params) {
++    return limited(async()=>{
++      const url=new URL(path,hosts(config).query);
++      for(const [key,value] of params)url.searchParams.append(key,typeof value==='object'?JSON.stringify(value):String(value));
++      try {
++        const response=await fetchImpl(url,{
++          headers:{Authorization:'Basic '+Buffer.from(config.env.AMPLITUDE_API_KEY+':'+config.env.AMPLITUDE_SECRET_KEY).toString('base64')},
++          signal:AbortSignal.timeout(10000),redirect:'error',
++        });
++        if(!response.ok) {
++          const error=new Error();
++          error.code=response.status===403?'forbidden':response.status===401?'unauthorized':response.status===429?'rate_limited':'provider_unavailable';
++          throw error;
++        }
++        return await response.json();
++      } catch(error) {
++        if(!error.code)error.code=error.name==='TimeoutError'?'timeout':'network';
++        throw error;
++      }
++    });
++  }
++  return async days=>{
++    const now=clock();
++    const today=new Date(now).toISOString().slice(0,10);
++    const start=new Date(Date.parse(today+'T00:00:00Z')-(days-1)*86400000).toISOString().slice(0,10);
++    const base={
++      days,from:start,to:today,timezone:'unknown/project-default',dateSelectionTimezone:'UTC',
++      environment:'production',region:config.env.AMPLITUDE_REGION||'US',source:'amplitude',
++      projectId:config.env.AMPLITUDE_PROJECT_ID||null,conversionWindowSeconds:86400,
++      links:{dashboard:safeLink(config.env.AMPLITUDE_DASHBOARD_URL),funnel:safeLink(config.env.AMPLITUDE_FUNNEL_CHART_URL),
++        visitors:safeLink(config.env.AMPLITUDE_VISITOR_CHART_URL),sources:safeLink(config.env.AMPLITUDE_SOURCE_CHART_URL)},
++    };
++    if(config.demo)return {...base,status:'demo_disabled'};
++    if(!config.env.AMPLITUDE_API_KEY||!config.env.AMPLITUDE_SECRET_KEY)return {...base,status:'not_configured'};
++    const entry=cache.get(days);
++    if(entry&&entry.until>now)return entry.promise;
++    const promise=(async()=>{
++      const date=[['start',start.replaceAll('-','')],['end',today.replaceAll('-','')],['i',1]];
++      // Each event definition independently includes the production filter.
++      const definitions=[
++        ['visitors','events/segmentation',[...date,['e',event('landing_view')],['m','uniques']],parseSegmentation],
++        ['funnel','funnels',[...date,...FUNNEL.map(name=>['e',event(name)]),['mode','ordered'],['cs',86400]],parseFunnel],
++        ['sources','events/segmentation',[...date,['e',{...event('landing_view'),group_by:[{type:'event',value:'utm_source'}]}],['m','uniques'],['limit',100]],body=>parseSegmentation(body,{grouped:true})],
++      ];
++      const result={...base,fetchedAt:new Date(clock()).toISOString()};
++      await Promise.all(definitions.map(async([key,path,params,parse])=>{
++        try { result[key]=parse(await query(path,params)); }
++        catch(error) { result[key]={status:'error',error:error.code||'incompatible_response'}; }
++      }));
++      const hasError=definitions.some(([key])=>result[key].status==='error');
++      const allEmpty=definitions.every(([key])=>result[key].status==='no_data');
++      result.status=hasError?'partial_error':allEmpty?'no_data':'ok';
++      return result;
++    })();
++    cache.set(days,{until:now+60000,promise});
++    return promise;
++  };
++}
+--- baseline/server/app.mjs
++++ current/server/app.mjs
+@@ -68,17 +68,17 @@
+     if(!await store.consume([`ip:${ipKey}`],config.ipLimit)||!await store.consume([`owner:${req.identity.userId||req.identity.guestHash}`],config.dailyLimit))throw new AppError('DAILY_LIMIT','오늘은 3회까지 분석할 수 있어요. 내일 다시 만나요.',429);
+     const now=store.clock();const a={id:randomUUID(),guestHash:req.identity.userId?null:req.identity.guestHash,userId:req.identity.userId,createdAt:new Date(now).toISOString(),expiresAt:new Date(now+30*DAY).toISOString(),consents:{adult:true,terms:true,roast:true,at:new Date(now).toISOString()},photos:[],answers:null,answerVersion:0,generation:0,characterAttempt:0,sealed:false,includeCrown:false,status:'collecting',observation:null,report:null,deletedAt:null,demo:config.demo,ruleVersion:RULE_VERSION};await store.insert(a);await track(req,'consent_completed',a.id);await track(req,'analysis_started',a.id);res.status(201).json({id:a.id});
+   });
+   const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:10*1024*1024,files:1,fields:1,parts:3,fieldSize:32}}).single('file');
+   app.post('/api/analyses/:id/photos',async(req,res,next)=>{await own(req);next();},upload,async(req,res)=>{
+     const initial=await own(req);const part=req.body?.part;if(!['hairline','crown'].includes(part)||!req.file)throw new AppError('PHOTO_REQUIRED','촬영 부위와 사진을 확인해주세요.');
+     const image=await normalizePhoto(req.file.buffer,req.file.mimetype);const now=store.clock();const expiresAt=new Date(now+30*DAY).toISOString(),path=`${initial.id}/${part}-${randomUUID()}.webp`,thumbnailPath=path.replace('.webp','-thumb.webp');
+     let previous=[];
+-    try {await store.putObject(initial.id,path,image.bytes,expiresAt);await store.putObject(initial.id,thumbnailPath,image.thumbnail,expiresAt);await store.modify(initial.id,(a)=>{assertOwner(a,req.identity,store.clock());previous=a.photos.filter(p=>p.part===part).flatMap(p=>[p.path,p.thumbnailPath]);a.photos=a.photos.filter(p=>p.part!==part);a.photos.push({part,path,thumbnailPath,hash:image.hash,width:image.width,height:image.height,bytes:image.bytes.length,uploadedAt:new Date(now).toISOString(),expiresAt});a.expiresAt=new Date(Math.min(...a.photos.map(p=>Date.parse(p.expiresAt)))).toISOString();a.generation++;a.sealed=false;a.observation=null;a.report=null;a.status='collecting';a.characterAttempt=0;});}catch(e){await store.removeObjects([path,thumbnailPath]);throw e;}
++    try {await store.putObject(initial.id,path,image.bytes,expiresAt);await store.putObject(initial.id,thumbnailPath,image.thumbnail,expiresAt);await store.modify(initial.id,(a)=>{assertOwner(a,req.identity,store.clock());previous=a.photos.filter(p=>p.part===part).flatMap(p=>[p.path,p.thumbnailPath]);a.photos=a.photos.filter(p=>p.part!==part);a.photos.push({part,path,thumbnailPath,hash:image.hash,width:image.width,height:image.height,bytes:image.bytes.length,uploadedAt:new Date(now).toISOString(),expiresAt});a.expiresAt=new Date(Math.min(Date.parse(a.expiresAt),...a.photos.map(p=>Date.parse(p.expiresAt)))).toISOString();a.generation++;a.sealed=false;a.observation=null;a.report=null;a.status='collecting';a.characterAttempt=0;});}catch(e){await store.removeObjects([path,thumbnailPath]);throw e;}
+     await store.removeObjects(previous);await track(req,'photo_uploaded',path);res.status(201).json({part});
+   });
+   app.post('/api/analyses/:id/seal',async(req,res)=>{
+     await own(req);if(typeof req.body?.includeCrown!=='boolean')throw new AppError('INVALID_SCOPE','정수리 포함 여부를 확인해주세요.');
+     const initial=await own(req);const cacheKey=hash(JSON.stringify(initial.photos.filter(p=>p.part==='hairline'||req.body.includeCrown).map(p=>[p.part,p.hash]).sort())+RULE_VERSION);const cached=await store.cached(req.identity,cacheKey,providers.model);
+     const a=await store.modify(req.params.id,(current,jobs)=>{
+       assertOwner(current,req.identity,store.clock());const include=req.body.includeCrown;
+       if(!current.photos.some(p=>p.part==='hairline')||include&&!current.photos.some(p=>p.part==='crown'))throw new AppError('PHOTO_REQUIRED','필요한 사진을 먼저 올려주세요.');
+--- baseline/server/operations.mjs
++++ current/server/operations.mjs
+@@ -7,18 +7,66 @@
+ export function pagination(query={}) {const page=Number(query.page??1),limit=Number(query.limit??20);if(!Number.isSafeInteger(page)||page<1||page>100000||!Number.isInteger(limit)||limit<1||limit>50)throw new AppError('INVALID_PAGE','페이지와 개수를 확인해주세요.');return {page,limit,offset:(page-1)*limit};}
+ const newest=(a,b)=>String(b.createdAt||b.startedAt).localeCompare(String(a.createdAt||a.startedAt))||String(b.id).localeCompare(String(a.id));
+ const slice=(rows,p)=>({items:rows.slice(p.offset,p.offset+p.limit),page:p.page,limit:p.limit,total:rows.length,hasMore:p.offset+p.limit<rows.length});
+ export function operations(store) {return store.operations??=new Operations(store);}
+ export class Operations {
+   constructor(store){this.store=store;this.memory=!store.client;this.requests=new Map();this.audits=[];this.outbox=new Map();this.sessions=new Map();this.users=new Map();this.revoked=new Set();}
+   async userAllowed(id){if(!id)return true;if(this.memory)return !this.revoked.has(id)&&this.users.has(id);const revoked=checked(await this.store.client.from('revoked_accounts').select('user_id').eq('user_id',id).maybeSingle());if(revoked)return false;const {data,error}=await this.store.client.auth.admin.getUserById(id);if(error?.status===404)return false;if(error)throw new AppError('AUTH_UNAVAILABLE','회원 상태를 확인하지 못했어요.',503);return !!data?.user;}
+   async addDemoUser(id){if(!this.memory)return;const at=new Date(this.store.clock()).toISOString();const old=this.users.get(id);this.users.set(id,{id,email:null,createdAt:old?.createdAt||at,lastSignIn:at,provider:'demo'});}
+-  async listUsers(p,id){if(this.memory){let rows=[...this.users.values()].filter(u=>!this.revoked.has(u.id)&&(!id||u.id===id)).sort(newest);return {...slice(rows,p),source:'demo'};}let data;if(id){if(!await this.userAllowed(id))return {...slice([],p),source:'supabase-auth'};const response=await this.store.client.auth.admin.getUserById(id);data={users:[checked(response).user],total:1};}else data=checked(await this.store.client.auth.admin.listUsers({page:p.page,perPage:p.limit}));const ids=data.users.map(u=>u.id);const revoked=ids.length?checked(await this.store.client.from('revoked_accounts').select('user_id').in('user_id',ids)):[];const blocked=new Set(revoked.map(u=>u.user_id));return {items:data.users.filter(u=>!blocked.has(u.id)).map(u=>({id:u.id,email:u.email||null,createdAt:u.created_at,lastSignIn:u.last_sign_in_at||null,provider:u.app_metadata?.provider||null})),page:p.page,limit:p.limit,total:data.total??null,hasMore:data.nextPage!=null,source:'supabase-auth'};}
+-  async list(kind,p,filters={}) {if(this.memory){let rows=kind==='analyses'?[...this.store.analyses.values()]:kind==='jobs'?[...this.store.jobs.values()].map(j=>({...j,status:j.status==='done'&&j.safeError?'failed':j.status,error:j.safeError||null,createdAt:j.createdAt||this.store.analyses.get(j.analysisId)?.createdAt})): [...this.requests.values()];rows=rows.filter(r=>(!filters.status||r.status===filters.status)&&(!filters.analysisId||(kind==='analyses'?r.id:r.analysisId)===filters.analysisId)&&(!filters.userId||r.userId===filters.userId)&&(!filters.from||r.startedAt>=filters.from)&&(!filters.to||r.startedAt<=filters.to));if(kind==='analyses')rows=rows.filter(a=>!a.deletedAt&&Date.parse(a.expiresAt)>this.store.clock()&&(!a.userId||!this.revoked.has(a.userId)&&this.users.has(a.userId)));return clone(slice(rows.sort(newest),p));}const result=await this.store.rpc('admin_list',{p_kind:kind,p_page:p.page,p_limit:p.limit,p_filters:filters});if(kind==='analyses'){const ids=[...new Set(result.items.map(a=>a.userId).filter(Boolean))],allowed=new Map();for(const id of ids)allowed.set(id,await this.userAllowed(id));result.items=result.items.filter(a=>!a.userId||allowed.get(a.userId));result.totalScope='active-records-before-auth-check';}return result;}
++  async listUsers(p,id) {
++    if(this.memory) {
++      const rows=[...this.users.values()].filter(u=>!this.revoked.has(u.id)&&(!id||u.id===id)).sort(newest);
++      return {...slice(rows,p),source:'demo'};
++    }
++    let data;
++    if(id) {
++      if(!await this.userAllowed(id))return {...slice([],p),source:'supabase-auth'};
++      const response=await this.store.client.auth.admin.getUserById(id);
++      data={users:[checked(response).user],total:1};
++    } else {
++      data=checked(await this.store.client.auth.admin.listUsers({page:p.page,perPage:p.limit}));
++    }
++    const ids=data.users.map(u=>u.id);
++    const revoked=ids.length?checked(await this.store.client.from('revoked_accounts').select('user_id').in('user_id',ids)):[];
++    const blocked=new Set(revoked.map(u=>u.user_id));
++    return {
++      items:data.users.filter(u=>!blocked.has(u.id)).map(u=>({
++        id:u.id,email:u.email||null,createdAt:u.created_at,
++        lastSignIn:u.last_sign_in_at||null,provider:u.app_metadata?.provider||null,
++      })),
++      page:p.page,limit:p.limit,total:data.total??null,hasMore:data.nextPage!=null,source:'supabase-auth',
++    };
++  }
++  async list(kind,p,filters={}) {
++    if(this.memory) {
++      let rows=kind==='analyses'?[...this.store.analyses.values()]:kind==='jobs'?
++        [...this.store.jobs.values()].map(j=>({
++          ...j,status:j.status==='done'&&j.safeError?'failed':j.status,
++          error:j.safeError||null,createdAt:j.createdAt||this.store.analyses.get(j.analysisId)?.createdAt,
++        })): [...this.requests.values()];
++      rows=rows.filter(r=>(!filters.status||r.status===filters.status)&&
++        (!filters.analysisId||(kind==='analyses'?r.id:r.analysisId)===filters.analysisId)&&
++        (!filters.userId||r.userId===filters.userId)&&(!filters.from||r.startedAt>=filters.from)&&
++        (!filters.to||r.startedAt<=filters.to));
++      if(kind==='analyses')rows=rows.filter(a=>!a.deletedAt&&Date.parse(a.expiresAt)>this.store.clock()&&
++        (!a.userId||!this.revoked.has(a.userId)&&this.users.has(a.userId)));
++      return clone(slice(rows.sort(newest),p));
++    }
++    const result=await this.store.rpc('admin_list',{p_kind:kind,p_page:p.page,p_limit:p.limit,p_filters:filters});
++    if(kind==='analyses') {
++      // Auth deletion can happen outside the app; recheck every distinct owner.
++      const ids=[...new Set(result.items.map(a=>a.userId).filter(Boolean))];
++      const allowed=new Map();
++      for(const id of ids)allowed.set(id,await this.userAllowed(id));
++      result.items=result.items.filter(a=>!a.userId||allowed.get(a.userId));
++      result.totalScope='active-records-before-auth-check';
++    }
++    return result;
++  }
+   async overview(window){if(!this.memory)return this.store.rpc('admin_overview',{p_from:window.from,p_to:window.to});const now=this.store.clock(),all=[...this.store.analyses.values()],active=all.filter(a=>!a.deletedAt&&Date.parse(a.expiresAt)>now),rows=all.filter(a=>a.createdAt>=window.from&&a.createdAt<=window.to),objects=[...this.store.objects.values()];return {analyses:rows.length,ready:rows.filter(a=>a.status==='ready').length,failed:rows.filter(a=>a.status==='failed').length,records:active.filter(a=>a.userId&&a.report).length,currentJobs:{pending:[...this.store.jobs.values()].filter(j=>j.status==='pending').length,running:[...this.store.jobs.values()].filter(j=>j.status==='running').length},storage:{objectCount:objects.length,bytes:objects.reduce((n,o)=>n+o.bytes.length,0),expiredObjects:objects.filter(o=>Date.parse(o.expiresAt)<=now).length},expiry:{expiredAnalyses:all.filter(a=>Date.parse(a.expiresAt)<=now).length,deletionPending:all.filter(a=>a.deletedAt).length},lastProcessingAt:[...[...this.requests.values()].map(r=>r.endedAt||r.startedAt),...[...this.store.jobs.values()].map(j=>j.lastProcessedAt)].filter(Boolean).sort().at(-1)||null,dailyJobsUsed:this.store.counters.get(new Date(now).toISOString().slice(0,10)+':global-ai')||0};}
+   async beginRequest(row){if(this.memory){const a=row.analysisId&&await this.store.get(row.analysisId);if(row.analysisId&&(!a||a.deletedAt||Date.parse(a.expiresAt)<=this.store.clock())){row.analysisId=null;row.userId=null;row.jobId=null;}this.requests.set(row.id,clone(row));return;}checked(await this.store.client.from('ai_requests').insert({id:row.id,analysis_id:row.analysisId,user_id:row.userId,started_at:row.startedAt,document:row}));}
+   async settleRequest(row){if(this.memory){const existing=this.requests.get(row.id);if(!existing)throw new Error('request missing');this.requests.set(row.id,clone({...row,analysisId:existing.analysisId,userId:existing.userId,jobId:existing.jobId}));return;}await this.store.rpc('settle_ai_request',{p_id:row.id,p_document:row});}
+   async jobError(job,error){if(this.memory){const current=this.store.jobs.get(job.id);if(current?.attempts===job.attempts&&current.status!=='running')current.safeError=error;return;}checked(await this.store.client.from('jobs').update({safe_error:error}).eq('id',job.id).eq('attempts',job.attempts).neq('status','running'));}
+   async ambiguousRequest(job){const rows=this.memory?[...this.requests.values()].filter(r=>r.jobId===job.id):checked(await this.store.client.from('ai_requests').select('document').eq('document->>jobId',job.id).order('started_at',{ascending:false}).limit(5)).map(r=>r.document);return rows.some(r=>r.status!=='failed'||r.retrySafe!==true||r.responseReceived===true);}
+   async usage(window){if(!this.memory)return this.store.rpc('admin_ai_usage',{p_from:window.from,p_to:window.to});const rows=[...this.requests.values()].filter(r=>!r.demo&&r.startedAt>=window.from&&r.startedAt<=window.to);const groups=new Map();for(const r of rows){const day=new Date(Date.parse(r.startedAt)+9*3600000).toISOString().slice(0,10),key=[day,r.model,r.kind].join(':');const g=groups.get(key)||{day,model:r.model,kind:r.kind,requests:0,estimatedUsd:0,unknownRequests:0};g.requests++;if(r.estimatedUsd===null)g.unknownRequests++;else g.estimatedUsd+=r.estimatedUsd;groups.set(key,g);}return {requests:rows.length,estimatedUsd:rows.reduce((n,r)=>n+(r.estimatedUsd??0),0),unknownRequests:rows.filter(r=>r.estimatedUsd===null).length,groups:[...groups.values()].sort((a,b)=>a.day.localeCompare(b.day))};}
+   async audit(adminId,action,targetId,outcome){const row={id:randomUUID(),adminId,action,targetId,at:new Date(this.store.clock()).toISOString(),outcome};if(this.memory)this.audits.push(row);else checked(await this.store.client.from('admin_audit').insert({id:row.id,admin_id:adminId,action,target_id:targetId,outcome,created_at:row.at}));return row.id;}
+   async unlink(analysisId,userId){if(this.memory){for(const row of this.requests.values()){if(analysisId&&row.analysisId===analysisId||userId&&row.userId===userId){row.analysisId=null;row.userId=null;row.jobId=null;}}if(userId){this.revoked.add(userId);this.users.delete(userId);}return;}await this.store.rpc('unlink_ai_requests',{p_analysis:analysisId||null,p_user:userId||null});}
+--- baseline/server/telemetry.mjs
++++ current/server/telemetry.mjs
+@@ -7,14 +7,62 @@
+ export function cleanUsage(provider,value){if(!value||typeof value!=='object')return null;if(provider==='vertex')return pick(value,['promptTokenCount','cachedContentTokenCount','candidatesTokenCount','thoughtsTokenCount','totalTokenCount']);if(provider==='openai')return {...pick(value,['input_tokens','output_tokens','total_tokens']),...(value.input_tokens_details?{input_tokens_details:pick(value.input_tokens_details,['text_tokens','image_tokens','cached_tokens'])}:{}),...(value.output_tokens_details?{output_tokens_details:pick(value.output_tokens_details,['text_tokens','image_tokens'])}:{})};return null;}
+ export function pricingFor(provider,model,location='global'){const base={version:'2026-09-12-standard-v1',verifiedAt:'2026-09-12',currency:'USD',unit:'per-million-tokens',provider,model,location,tier:'standard'};if(provider==='vertex'&&model==='gemini-3.5-flash')return {...base,source:'https://cloud.google.com/vertex-ai/generative-ai/pricing',rates:location==='global'?{input:1.5,cachedInput:0.15,output:9}:{input:1.65,cachedInput:0.165,output:9.9}};if(provider==='openai'&&model==='gpt-image-2.5-flare')return {...base,source:'https://developers.openai.com/api/docs/pricing',rates:{textInput:5,cachedTextInput:1.25,imageInput:8,cachedImageInput:2,imageOutput:30}};return {...base,rates:null};}
+ export function estimateUsd(pricing,usage){const r=pricing.rates;if(!r||!usage)return null;if(pricing.provider==='vertex'){const {promptTokenCount:i,candidatesTokenCount:o,thoughtsTokenCount:t,cachedContentTokenCount:c=0}=usage;if(!numeric(i)||!numeric(o)||!numeric(t)||!numeric(c)||c>i)return null;return ((i-c)*r.input+c*r.cachedInput+(o+t)*r.output)/1e6;}const {input_tokens:i,output_tokens:o,input_tokens_details:d,output_tokens_details:out}=usage;if(!numeric(i)||!numeric(o)||!d||!numeric(d.text_tokens)||!numeric(d.image_tokens)||d.text_tokens+d.image_tokens!==i)return null;const cache=d.cached_tokens??0;if(!numeric(cache)||cache>i||cache>0&&d.text_tokens>0&&d.image_tokens>0)return null;if(out&&(!numeric(out.image_tokens)||!numeric(out.text_tokens)||out.image_tokens+out.text_tokens!==o||out.text_tokens!==0))return null;const input=d.text_tokens*r.textInput+d.image_tokens*r.imageInput-cache*(d.image_tokens===0?r.textInput-r.cachedTextInput:r.imageInput-r.cachedImageInput);return (input+o*r.imageOutput)/1e6;}
+ export function safeProviderError(error){if(error?.name==='AbortError'||error?.name==='TimeoutError'||error?.code==='PROVIDER_TIMEOUT')return 'timeout';if(error?.status===429||error?.code==='PROVIDER_LIMIT')return 'rate_limited';if([401,403].includes(error?.status)||error?.code==='PROVIDER_AUTH_FAILED')return 'provider_auth';if(['INVALID_IMAGE_RESPONSE','INVALID_OBSERVATION'].includes(error?.code)||error instanceof SyntaxError)return 'invalid_response';return 'provider_or_processing_error';}
+ // Only explicit authentication/rate-limit rejections prove inference was rejected.
+ // Timeout, network, server errors and unclassified failures after dispatch may be billed.
+ const retrySafeRejection=error=>['rate_limited','provider_auth'].includes(safeProviderError(error));
+ /** Each invocation corresponds to exactly one HTTP request. No ledger write can retry it. */
+-export function requestMeter({store,config,analysis,job,onResponse=()=>{}}){const ops=operations(store);return async function request({provider,model,kind},call){const now=()=>new Date(store.clock()).toISOString(),row={id:randomUUID(),provider,model,kind,analysisId:analysis?.id||null,userId:analysis?.userId||null,jobId:job?.id||null,responseReceived:false,retrySafe:false,startedAt:now(),endedAt:null,status:'pending',error:null,latencyMs:null,imagesReturned:null,usage:null,estimatedUsd:null,pricing:pricingFor(provider,model,config.env.GOOGLE_CLOUD_LOCATION||'global'),demo:!!config.demo};await ops.beginRequest(row);let settlementFailed=false;const settle=async()=>{try{await ops.settleRequest(row);}catch{settlementFailed=true;}};try{const result=await call(async (usage,details={})=>{onResponse();row.responseReceived=true;row.imagesReturned=Number.isSafeInteger(details.imagesReturned)&&details.imagesReturned>=0?details.imagesReturned:null;row.usage=cleanUsage(provider,usage);row.estimatedUsd=estimateUsd(row.pricing,row.usage);row.status='response_received';row.endedAt=now();row.latencyMs=store.clock()-Date.parse(row.startedAt);await settle();});row.status='succeeded';row.endedAt=now();row.latencyMs=store.clock()-Date.parse(row.startedAt);await settle();return result;}catch(error){row.retrySafe=!row.responseReceived&&retrySafeRejection(error);row.status=!row.responseReceived&&!row.retrySafe?'ambiguous':'failed';row.error=safeProviderError(error);row.endedAt=now();row.latencyMs=store.clock()-Date.parse(row.startedAt);await settle();if(settlementFailed||!row.retrySafe)error.noPaidRetry=true;throw error;}};}
++export function requestMeter({store,config,analysis,job,onResponse=()=>{}}) {
++  const ops=operations(store);
++  return async function request({provider,model,kind},call) {
++    const now=()=>new Date(store.clock()).toISOString();
++    const row={
++      id:randomUUID(),provider,model,kind,analysisId:analysis?.id||null,
++      userId:analysis?.userId||null,jobId:job?.id||null,responseReceived:false,
++      retrySafe:false,startedAt:now(),endedAt:null,status:'pending',error:null,
++      latencyMs:null,imagesReturned:null,usage:null,estimatedUsd:null,
++      pricing:pricingFor(provider,model,config.env.GOOGLE_CLOUD_LOCATION||'global'),demo:!!config.demo,
++    };
++    // A durable request record must exist before dispatching the paid call.
++    await ops.beginRequest(row);
++    let settlementFailed=false;
++    const settle=async()=>{
++      try { await ops.settleRequest(row); }
++      catch { settlementFailed=true; }
++    };
++    try {
++      const result=await call(async(usage,details={})=>{
++        onResponse();
++        row.responseReceived=true;
++        row.imagesReturned=Number.isSafeInteger(details.imagesReturned)&&details.imagesReturned>=0?details.imagesReturned:null;
++        row.usage=cleanUsage(provider,usage);
++        row.estimatedUsd=estimateUsd(row.pricing,row.usage);
++        row.status='response_received';
++        row.endedAt=now();
++        row.latencyMs=store.clock()-Date.parse(row.startedAt);
++        // Settle returned usage before downstream parsing or object storage.
++        await settle();
++      });
++      row.status='succeeded';
++      row.endedAt=now();
++      row.latencyMs=store.clock()-Date.parse(row.startedAt);
++      await settle();
++      return result;
++    } catch(error) {
++      row.retrySafe=!row.responseReceived&&retrySafeRejection(error);
++      row.status=!row.responseReceived&&!row.retrySafe?'ambiguous':'failed';
++      row.error=safeProviderError(error);
++      row.endedAt=now();
++      row.latencyMs=store.clock()-Date.parse(row.startedAt);
++      await settle();
++      // Failed settlement cannot establish that repeating the paid call is safe.
++      if(settlementFailed||!row.retrySafe)error.noPaidRetry=true;
++      throw error;
++    }
++  };
++}
+ export function safeAcquisition(input){if(!input||typeof input!=='object'||Array.isArray(input))return {};const out={};for(const key of ['utm_source','utm_medium','utm_campaign'])if(typeof input[key]==='string'&&/^[a-zA-Z0-9._-]{1,64}$/.test(input[key]))out[key]=input[key];if(typeof input.referrer_host==='string'&&input.referrer_host.length<=253&&/^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/.test(input.referrer_host))out.referrer_host=input.referrer_host.toLowerCase();return out;}
+ export function analyticsEnvironment(config){return config.demo?'demo':config.env.SERVICE_ENVIRONMENT|| (config.env.NODE_ENV==='production'?'production':'development');}
+ export async function emitEvent({store,config,identity},{name,eventId=randomUUID(),properties={}}){if(!EVENT_NAMES.has(name))return;const hmac=(prefix,id)=>createHmac('sha256',config.ipSecret).update(`${prefix}:${id}`).digest('hex');const environment=analyticsEnvironment(config),event={event_type:name,insert_id:eventId,time:store.clock(),device_id:hmac('device',identity.guestHash),...(identity.userId?{user_id:hmac('user',identity.userId)}:{}),event_properties:{environment},library:'hair-server/1'};const delivery=!config.demo&&!!config.env.AMPLITUDE_API_KEY?'pending':'local';await operations(store).enqueue(event,hmac('session',identity.guestHash),safeAcquisition(properties),delivery);}
+ export async function productEvent(context,event){try{await emitEvent(context,event);}catch{/* Analytics never turns a successful product operation into a retry. */}}
+ export function stableEventId(name,key){const hex=createHmac('sha256','hair-event-id-v1').update(`${name}:${key}`).digest('hex');return `${hex.slice(0,8)}-${hex.slice(8,12)}-5${hex.slice(13,16)}-a${hex.slice(17,20)}-${hex.slice(20,32)}`;}
+--- baseline/tests/frontend/app-core.test.cjs
++++ current/tests/frontend/app-core.test.cjs
+@@ -133,8 +133,16 @@
+ });
+ 
+ test('first-touch acquisition keeps only bounded UTM values and referrer hostname', () => {
+   assert.deepEqual(core.safeAcquisition('?utm_source=naver&utm_medium=paid-social&utm_campaign=fall.2026&email=x%40y.test', 'https://News.Example.com/private/path?q=secret'), {
+     utm_source:'naver', utm_medium:'paid-social', utm_campaign:'fall.2026', referrer_host:'news.example.com',
+   });
+   assert.deepEqual(core.safeAcquisition('?utm_source=user%40example.com&utm_campaign=' + 'a'.repeat(65), 'not a URL'), {});
+ });
++
++test('held latest and prior scores never participate in arithmetic comparisons',()=>{
++  const current={id:'current',scope:'hairline',ruleVersion:'v1',score:40};
++  const prior={...current,id:'prior',score:30};
++  assert.deepEqual(core.comparableRecords([prior],{...current,score:null}),[]);
++  assert.deepEqual(core.comparableRecords([{...prior,score:null}],current),[]);
++  assert.deepEqual(core.comparableRecords([prior],current),[prior]);
++});
+NOTE: tests/frontend/service-controller.test.cjs was not in the supplied baseline; full current content follows.
+--- baseline/tests/frontend/service-controller.test.cjs
++++ current/tests/frontend/service-controller.test.cjs
+@@ -0,0 +1,85 @@
++const test=require('node:test');
++const assert=require('node:assert/strict');
++const fs=require('node:fs');
++const vm=require('node:vm');
++const core=require('../../public/app-core.js');
++const tick=()=>new Promise(resolve=>setImmediate(resolve));
++function harness(){
++  const events={},timers=new Map(),requests=[];let timerId=0;
++  const element=()=>({innerHTML:'',textContent:'',hidden:true,scrollTop:0,dataset:{},isConnected:true,value:'',addEventListener(){},querySelector(){return null;},querySelectorAll(){return [];},showModal(){this.open=true;},close(){this.open=false;}});
++  const nodes=new Map(),node=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
++  const document={getElementById:node,querySelector(){return null;},querySelectorAll(){return [];},addEventListener(name,fn){events[name]=fn;},referrer:''};
++  const location={pathname:'/',search:'',href:'https://local.invalid/'};
++  const context={document,location,history:{pushState(_a,_b,path){location.pathname=path;},replaceState(_a,_b,path){location.pathname=path;}},matchMedia:()=>({matches:true}),URL,URLSearchParams,Intl,crypto:{},console,
++    setTimeout(fn){const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);},setInterval(){return ++timerId;},clearInterval(){},
++    fetch(path,options){return new Promise(resolve=>requests.push({path,options,resolve(payload,status=200){resolve({status,ok:status<400,json:async()=>payload});}}));}};
++  context.window={HairAppCore:core,addEventListener(name,fn){events[name]=fn;}};
++  vm.createContext(context);
++  const source=fs.readFileSync(require.resolve('../../public/app.js'),'utf8').replace('  boot();','  window.controller = {state,boot,loadResult,loadRecords,renderLanding,refreshMediaEnvelope,prepareShare,saveNote,retryCharacter};');
++  vm.runInContext(source,context);
++  const controller=context.window.controller;controller.state.authenticated=true;controller.state.records=[{id:'A',note:''},{id:'B',note:''}];
++  function reply(path,payload,status=200){const req=requests.find(r=>r.path===path&&!r.done);assert.ok(req,`pending ${path}`);req.done=true;req.resolve(payload,status);}
++  function click(dataset){const target={dataset,closest(selector){return selector==='[data-nav]'?(dataset.nav?this:null):selector==='button'?this:null;}};events.click({target,preventDefault(){}});}
++  return {...controller,requests,reply,click,nodes,timers,app:node('app'),toast:node('toast')};
++}
++const report=id=>({status:'ready',report:{id,score:40,age:24,scope:'hairline',createdAt:'2026-09-12',roast:`REPORT-${id}`,photos:[],sections:[],character:{status:'failed'}}});
++test('actual controller rejects A after B has rendered and stale load errors',async()=>{
++  for(const staleError of [false,true]){
++    const h=harness(),a=h.loadResult('A'),b=h.loadResult('B');h.reply('/api/analyses/B',report('B'));await b;
++    h.reply('/api/analyses/A',staleError?{error:{message:'STALE-ERROR'}}:report('A'),staleError?500:200);await a;
++    assert.match(h.app.innerHTML,/REPORT-B/);assert.doesNotMatch(h.app.innerHTML,/REPORT-A|STALE-ERROR/);assert.equal(h.state.analysisId,'B');
++  }
++});
++test('media and share completions from A cannot alter B or survive navigation',async()=>{
++  const h=harness();let a=h.loadResult('A');h.reply('/api/analyses/A',report('A'));await a;
++  const media=h.refreshMediaEnvelope();const b=h.loadResult('B');h.reply('/api/analyses/B',report('B'));await b;
++  h.reply('/api/analyses/A',report('A'));await media;
++  h.reply('/api/analyses/A/share',{url:'https://local.invalid/share/A'});await tick();
++  assert.equal(h.state.currentEnvelope.report.id,'B');assert.equal(h.state.shareSnapshot,null);
++  h.renderLanding();h.reply('/api/analyses/B/share',{url:'https://local.invalid/share/B'});await tick();assert.equal(h.state.shareSnapshot,null);
++});
++test('stale media failure schedules no retry and stale note completion changes no other record',async()=>{
++  const h=harness();const a=h.loadResult('A');h.reply('/api/analyses/A',report('A'));await a;
++  const button={disabled:false,textContent:'',isConnected:true};h.app.querySelector=selector=>selector.includes('save-note')?button:null;h.nodes.get('note-select').value='haircut';h.saveNote();
++  const media=h.refreshMediaEnvelope();h.renderLanding();const before=h.timers.size;
++  h.reply('/api/analyses/A',{error:{message:'stale media'}},500);await media;assert.equal(h.timers.size,before);
++  h.state.analysisId='B';h.reply('/api/analyses/A/note',null,204);await tick();assert.equal(h.state.records.find(r=>r.id==='B').note,'');assert.notEqual(h.toast.textContent,'기록 메모를 저장했어요.');
++});
++test('confirmation captures record identity and navigation cancels pending confirmation',async()=>{
++  const h=harness();h.state.analysisId='A';h.click({action:'delete-current'});h.state.analysisId='B';h.click({action:'confirm-ok'});
++  assert.ok(h.requests.some(r=>r.path==='/api/analyses/A'&&r.options.method==='DELETE'));assert.ok(!h.requests.some(r=>r.path==='/api/analyses/B'));
++  const other=harness();other.state.analysisId='A';other.click({action:'delete-current'});other.renderLanding();other.click({action:'confirm-ok'});assert.equal(other.requests.length,0);
++});
++
++test('logout immediately invalidates in-flight result/share/records responses',async()=>{
++ const h=harness();const a=h.loadResult('A');h.click({action:'logout'});h.click({action:'confirm-ok'});
++ assert.equal(h.state.authenticated,false);assert.equal(h.state.analysisId,null);
++ h.reply('/api/analyses/A',report('A'));await a;assert.doesNotMatch(h.app.innerHTML,/REPORT-A/);
++ h.reply('/auth/logout',null,204);await tick();assert.equal(h.state.currentEnvelope,null);
++ const other=harness();const records=other.loadRecords();other.renderLanding();other.reply('/api/records',{records:[]});await records;assert.equal(other.state.route,'landing');
++});
++test('deletion invalidates a share request before completion and keeps the captured mutation target',async()=>{
++ const h=harness(),a=h.loadResult('A');h.reply('/api/analyses/A',report('A'));await a;
++ h.click({action:'delete-current'});h.click({action:'confirm-ok'});h.reply('/api/analyses/A/share',{url:'https://local.invalid/s/stale'});await tick();assert.equal(h.state.shareSnapshot,null);
++ h.reply('/api/analyses/A',null,204);await tick();assert.equal(h.state.analysisId,null);assert.equal(h.state.route,'records');
++});
++test('stale character retry and feedback errors cannot change the new view',async()=>{
++ const h=harness(),a=h.loadResult('A');h.reply('/api/analyses/A',report('A'));await a;
++ const retry=h.retryCharacter();h.click({feedback:'true'});h.renderLanding();
++ h.reply('/api/analyses/A/character/retry',{error:{message:'STALE RETRY'}},500);await retry;
++ h.reply('/api/analyses/A/feedback',{error:{message:'STALE FEEDBACK'}},500);await tick();assert.doesNotMatch(h.toast.textContent,/STALE/);assert.equal(h.state.route,'landing');
++});
++test('capture chooser advertises only verified preprocessing formats',()=>{
++ const h=harness();h.click({action:'retake-hairline'});assert.match(h.app.innerHTML,/JPEG · PNG · WebP/);assert.doesNotMatch(h.app.innerHTML,/HEIC|HEIF|image\/heic|\.heif/);
++});
++
++
++test('initial boot cannot navigate or restore session after another navigation',async()=>{
++ const h=harness(),boot=h.boot();h.renderLanding();h.reply('/api/config',{demo:false});await boot;
++ assert.equal(h.state.route,'landing');assert.ok(!h.requests.some(r=>r.path==='/api/session'));
++});
++test('share revocation resumes current result media refresh without preparing a new share',async()=>{
++ const h=harness(),a=h.loadResult('A'),payload=report('A');payload.report.photos=[{part:'hairline',url:'/api/media?expires=9999999999999'}];h.reply('/api/analyses/A',payload);await a;
++ h.click({action:'revoke-share'});h.click({action:'confirm-ok'});const request=h.requests.find(r=>r.path==='/api/analyses/A/share'&&r.options.method==='DELETE');assert.ok(request);request.done=true;request.resolve(null,204);await tick();
++ assert.ok(h.state.mediaTimer);assert.equal(h.requests.filter(r=>r.path==='/api/analyses/A/share'&&r.options.method==='POST').length,1);assert.equal(h.state.shareSnapshot,null);
++});
+--- baseline/tests/integration/admin-live.mjs
++++ current/tests/integration/admin-live.mjs
+@@ -1,31 +1,29 @@
+-// Explicitly opted-in real Supabase admin integration. Fixture photos/providers only.
++// Local-only isolated Supabase admin integration. Fixture photos/providers only.
+ // No email, paid AI, or Amplitude traffic. Removes only this run's identifiers.
+ import assert from 'node:assert/strict';
+ import {randomUUID, randomBytes} from 'node:crypto';
+ import {readFile} from 'node:fs/promises';
+ import {createServerClient} from '@supabase/ssr';
+ import {createApp} from '../../server/app.mjs';
+ import {loadConfig} from '../../server/config.mjs';
+-import {SupabaseStore} from '../../server/store.mjs';
++import {assertLocalFixtureTarget,verifyLocalFixtureDatabase,LocalFixtureStore,cleanupFixture} from './local-boundary.mjs';
+ import {createProviders} from '../../server/providers.mjs';
+ import {runOnce} from '../../server/worker.mjs';
+ 
+-const project='eupycijlcomdqtnahezl';
+-assert.equal(process.argv[2],`--project=${project}`,'Explicit project argument required.');
+-assert.equal(process.env.SUPABASE_PROJECT_REF,project,'Only the repository project is allowed.');
+-assert.equal(new URL(process.env.SUPABASE_URL).hostname,`${project}.supabase.co`);
++assertLocalFixtureTarget(process.env,process.argv.slice(2));
+ const baseEnv={...process.env,APP_URL:'http://localhost:3031',DEMO_MODE:'false',
+   GOOGLE_CLOUD_PROJECT:'integration-injected-provider',GOOGLE_CLOUD_LOCATION:'global',
+   VERTEX_SERVICE_ACCOUNT:'',VERTEX_MODEL:'integration-fixture',OPENAI_API_KEY:'integration-injected-provider',
+   AMPLITUDE_API_KEY:'',AMPLITUDE_SECRET_KEY:'',ADMIN_USER_IDS:'',DEMO_ADMIN_ENABLED:'false'};
+-const store=new SupabaseStore(loadConfig(baseEnv));
++const users=[],analyses=[];
++const store=new LocalFixtureStore(loadConfig(baseEnv),analyses);
++await verifyLocalFixtureDatabase(store);
+ const providers=createProviders(loadConfig({DEMO_MODE:'true'}));
+-const users=[],analyses=[];
+ let server,base,config;
+ function checked(result,label) {
+   if(result.error) throw new Error(`${label} failed (${result.error.code||result.error.status||'provider error'}).`);
+   return result.data;
+ }
+ async function createUser(label) {
+   const email=`hair-admin-integration-${randomUUID()}@example.test`,password=randomBytes(24).toString('base64url');
+   const {user}=checked(await store.client.auth.admin.createUser({email,password,email_confirm:true}),label);
+@@ -119,15 +117,13 @@
+   const deletion=await admin.call(`/api/admin/analyses/${id}`,{method:'DELETE'});
+   assert.equal(deletion.status,202);assert.equal((await deletion.json()).accessBlocked,true);
+   assert.equal((await owner.call(`/api/analyses/${id}`)).status,404);
+   assert.equal((await admin.call(photoUrl)).status,404);
+   assert.equal((await admin.call(`/api/admin/analyses/${id}`)).status,404);
+   console.log('PASS: real Supabase verified admin allowlist, member registry including empty accounts, stored user result/media, cross-role/Origin denial, pagination, usage DTO, audited share revocation and immediate deletion access block. Fixture AI only.');
+ } finally {
+   for(const id of analyses) {
+-    const transfers=checked(await store.client.from('storage_transfers').select('path').eq('analysis_id',id),'test storage cleanup');
+-    await store.removeObjects(transfers.map(row=>row.path));
+-    checked(await store.client.from('analyses').delete().eq('id',id),'test analysis cleanup');
++    await cleanupFixture(store,id);
+   }
+   for(const id of users) checked(await store.client.auth.admin.deleteUser(id),'test Auth cleanup');
+   if(server)await new Promise(resolve=>server.close(resolve));
+ }
+NOTE: tests/integration/local-boundary.mjs was not in the supplied baseline; full current content follows.
+--- baseline/tests/integration/local-boundary.mjs
++++ current/tests/integration/local-boundary.mjs
+@@ -0,0 +1,34 @@
++import {SupabaseStore} from '../../server/store.mjs';
++export const LOCAL_FIXTURE_URL='http://127.0.0.1:55431';
++export const LOCAL_FIXTURE_ID='hair-loss-fixture-isolated';
++export function assertLocalFixtureTarget(env,args){
++ if(args.length!==1||args[0]!=='--local-fixtures'||env.SUPABASE_URL!==LOCAL_FIXTURE_URL||
++  env.SUPABASE_PROJECT_REF!==LOCAL_FIXTURE_ID||env.VERCEL||env.NODE_ENV==='production')
++  throw new Error('Fixture suites require the isolated local runtime on 127.0.0.1:55431; cloud and production targets are forbidden.');
++}
++export async function verifyLocalFixtureDatabase(store){
++ const identity=await store.rpc('fixture_runtime_identity',{});
++ if(identity!==LOCAL_FIXTURE_ID)throw new Error('Isolated local fixture database marker is missing.');
++}
++export class LocalFixtureStore extends SupabaseStore {
++ constructor(config,ownedIds,options){
++  assertLocalFixtureTarget(config.env,['--local-fixtures']);
++  super(config,options);this.ownedIds=ownedIds;
++ }
++ async claim(){
++  const row=await this.rpc('claim_fixture_job',{p_ids:[...this.ownedIds]});
++  if(!row)return null;
++  return {id:row.id,analysisId:row.analysis_id,kind:row.kind,version:row.version,attempts:row.attempts,lease:row.lease_token};
++ }
++ // Never expose global cleanup through the fixture runner.
++ async cleanup(){throw new Error('Use tracked-ID fixture cleanup only.');}
++}
++export async function cleanupFixture(store,id){
++ const current=await store.get(id);if(!current)return;
++ await store.modify(id,a=>{a.deletedAt=new Date(store.clock()).toISOString();});
++ const result=await store.client.from('storage_transfers').select('path').eq('analysis_id',id);
++ if(result.error)throw new Error('Fixture ledger cleanup failed.');
++ await store.removeObjects(result.data.map(row=>row.path));
++ const deletion=await store.client.from('analyses').delete().eq('id',id);
++ if(deletion.error)throw new Error('Fixture parent cleanup failed.');
++}
+NOTE: tests/integration/local-only.sql was not in the supplied baseline; full current content follows.
+--- baseline/tests/integration/local-only.sql
++++ current/tests/integration/local-only.sql
+@@ -0,0 +1,35 @@
++-- LOCAL INTEGRATION ONLY. Never place this file in the production migrations folder.
++create function public.fixture_runtime_identity() returns text language sql immutable as $$ select 'hair-loss-fixture-isolated'::text $$;
++revoke all on function public.fixture_runtime_identity() from public,anon,authenticated;
++grant execute on function public.fixture_runtime_identity() to service_role;
++-- Normal workers cannot consume any jobs from this isolated database.
++create or replace function public.claim_job() returns jsonb language plpgsql as $$
++begin raise exception 'Normal workers are forbidden in the isolated fixture runtime'; end $$;
++create or replace function public.claim_fixture_job(p_ids uuid[]) returns jsonb language plpgsql security invoker set search_path='' as $$
++declare candidate record; j public.jobs; a jsonb; expected text;
++begin
++ -- The aggregate is always locked BEFORE its job, matching save_analysis.
++ -- Read candidates without locking, then refresh both rows under their locks.
++ for candidate in select id,analysis_id from public.jobs where analysis_id=any(p_ids) and status in ('pending','running') order by created_at loop
++  select document into a from public.analyses where id=candidate.analysis_id for update skip locked;
++  if not found then continue;end if;
++  select * into j from public.jobs where id=candidate.id and status in ('pending','running') for update skip locked;
++  if not found then continue;end if;
++  expected:=case when j.kind='analysis' then a->>'generation' else (a->>'generation')||'.'||(a->>'answerVersion')||'.'||coalesce(a->>'characterAttempt','0') end;
++  if a->>'deletedAt' is not null or (a->>'expiresAt')::timestamptz<=now() or j.version<>expected then update public.jobs set status='cancelled' where id=j.id;continue;end if;
++  if j.status='running' and j.lease_until>now() then continue;end if;
++  if j.status='running' and (j.kind='character' or j.attempts>=2) then
++   update public.jobs set status='failed' where id=j.id;
++   if j.kind='character' then a:=jsonb_set(a,'{report,character,status}','"failed"');else a:=jsonb_set(a,'{status}','"failed"');end if;
++   update public.analyses set revision=revision+1,document=jsonb_set(a,'{revision}',to_jsonb(revision+1)) where id=j.analysis_id;
++   update public.reports r set document=x.document->'report' from public.analyses x where x.id=j.analysis_id and r.analysis_id=x.id and x.document->'report' is not null;
++   continue;
++  end if;
++  update public.jobs set status='running',attempts=attempts+1,lease_token=gen_random_uuid(),lease_until=now()+interval '4 minutes' where id=j.id returning * into j;
++  return to_jsonb(j);
++ end loop;
++ return null;
++end $$;
++
++revoke all on function public.claim_fixture_job(uuid[]) from public,anon,authenticated;
++grant execute on function public.claim_fixture_job(uuid[]) to service_role;
+NOTE: tests/integration/prepare-local-runtime.mjs was not in the supplied baseline; full current content follows.
+--- baseline/tests/integration/prepare-local-runtime.mjs
++++ current/tests/integration/prepare-local-runtime.mjs
+@@ -0,0 +1,13 @@
++// Writes an isolated CLI project only; never starts, links, resets or mutates a database.
++import {readFile,writeFile,mkdir,copyFile,readdir} from 'node:fs/promises';
++import {fileURLToPath} from 'node:url';
++const root=new URL('../../',import.meta.url);
++const target=new URL('./.local-runtime/supabase/',import.meta.url);
++if(process.argv.length!==2)throw new Error('No arguments accepted; this helper only prepares local configuration.');
++await mkdir(new URL('migrations/',target),{recursive:true});
++let config=await readFile(new URL('supabase/config.toml',root),'utf8');
++config=config.replace('project_id = "hair_loss_diagnostic"','project_id = "hair-loss-fixture-isolated"').replaceAll('5632','5543').replace('inspector_port = 8083','inspector_port = 8084');
++await writeFile(new URL('config.toml',target),config);
++for(const name of await readdir(new URL('supabase/migrations/',root)))if(name.endsWith('.sql'))await copyFile(new URL('supabase/migrations/'+name,root),new URL('migrations/'+name,target));
++await copyFile(new URL('./local-only.sql',import.meta.url),new URL('migrations/20990101000000_local_fixture_boundary.sql',target));
++console.log('Prepared isolated local project: '+fileURLToPath(new URL('./.local-runtime/',import.meta.url)));
+--- baseline/tests/integration/supabase-live.mjs
++++ current/tests/integration/supabase-live.mjs
+@@ -1,36 +1,34 @@
+-// Explicit opt-in integration check. Uses real DB/Storage/Auth and injected local AI fixtures.
++// Local-only integration check. Uses isolated local DB/Storage/Auth and injected local AI fixtures.
+ // Never sends email or calls paid AI providers. Removes only the test's own rows/users/files.
+ import assert from 'node:assert/strict';
+ import {randomUUID, randomBytes} from 'node:crypto';
+ import {readFile} from 'node:fs/promises';
+ import {createClient} from '@supabase/supabase-js';
+ import {createServerClient} from '@supabase/ssr';
+ import {createApp} from '../../server/app.mjs';
+ import {loadConfig} from '../../server/config.mjs';
+-import {SupabaseStore} from '../../server/store.mjs';
++import {assertLocalFixtureTarget,verifyLocalFixtureDatabase,LocalFixtureStore,cleanupFixture} from './local-boundary.mjs';
+ import {createProviders} from '../../server/providers.mjs';
+ import {runOnce} from '../../server/worker.mjs';
+ 
+-const expected = 'eupycijlcomdqtnahezl';
+-assert.equal(process.argv[2], `--project=${expected}`, 'Explicit project argument required.');
+-assert.equal(process.env.SUPABASE_PROJECT_REF, expected, 'Only the repository-assigned project is allowed.');
+-assert.equal(new URL(process.env.SUPABASE_URL).hostname, `${expected}.supabase.co`);
++assertLocalFixtureTarget(process.env,process.argv.slice(2));
+ const config = loadConfig({...process.env, APP_URL:'http://localhost:3000', DEMO_MODE:'false',
+   GOOGLE_CLOUD_PROJECT:'integration-injected-provider', GOOGLE_CLOUD_LOCATION:'global',
+   VERTEX_MODEL:'integration-fixture', OPENAI_API_KEY:'integration-injected-provider',
+   AMPLITUDE_API_KEY:'', AMPLITUDE_SECRET_KEY:''});
+-const store = new SupabaseStore(config);
++const users=[], ids=[], paths=[], unrelatedIds=[];
++const store = new LocalFixtureStore(config,ids);
++await verifyLocalFixtureDatabase(store);
+ const providers = createProviders(loadConfig({DEMO_MODE:'true'}));
+ const app = createApp({config,store,providers});
+ const server = app.listen(0);
+ await new Promise(resolve=>server.once('listening',resolve));
+ const base = `http://127.0.0.1:${server.address().port}`;
+-const users=[], ids=[], paths=[];
+ const check = (result, label) => {
+   if(result.error) throw new Error(`${label} failed (${result.error.code||result.error.status||'provider error'}).`);
+   return result.data;
+ };
+ function client() {
+   const cookies = new Map();
+   return {cookies, async call(url,{method='GET',body,form}={}) {
+     const headers={Origin:config.appUrl,Cookie:[...cookies].map(([k,v])=>`${k}=${v}`).join(';')};
+@@ -51,16 +49,23 @@
+     cookies:{getAll:()=>[...c.cookies].map(([name,value])=>({name,value})),setAll:items=>items.forEach(({name,value})=>c.cookies.set(name,value))}
+   });
+   check(await auth.auth.signInWithPassword({email,password}), 'test Auth sign-in');
+   assert.equal((await (await c.call('/api/session')).json()).authenticated,true);
+   return user.id;
+ }
+ try {
+   const guest=client(), other=client();
++  // This run owns cleanup, but its worker is deliberately not allowed to claim this older job.
++  const olderId=randomUUID();unrelatedIds.push(olderId);
++  await store.insert({id:olderId,createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+86400000).toISOString(),generation:1,photos:[],deletedAt:null,status:'analyzing'});
++  await store.modify(olderId,(_a,jobs)=>jobs.push({kind:'analysis',version:'1'}));
++  const olderBefore=await store.get(olderId);
++  const normalClaim=await store.client.rpc('claim_job',{});
++  assert.ok(normalClaim.error,'Normal workers must fail closed in the isolated runtime.');
+   const bucket=check(await store.client.storage.getBucket(store.bucket), 'private bucket');
+   assert.equal(bucket.public,false);
+   const anon=createClient(config.env.SUPABASE_URL,config.env.SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false}});
+   assert.ok((await anon.from('analyses').select('id').limit(1)).error,'Anonymous table reads must be denied.');
+   const start=await guest.call('/api/analyses',{method:'POST',body:{consents:{adult:true,terms:true,roast:true}}});
+   assert.equal(start.status,201);
+   const {id}=await start.json(); ids.push(id);
+   for(const part of ['hairline','crown']) {
+@@ -70,16 +75,19 @@
+   }
+   const uploaded=await store.get(id);paths.push(...uploaded.photos.flatMap(p=>[p.path,p.thumbnailPath]));
+   assert.equal((await guest.call(`/api/analyses/${id}/seal`,{method:'POST',body:{includeCrown:true}})).status,200);
+   assert.equal(await runOnce({store,config,providers}),true);
+   assert.equal((await store.get(id)).status,'awaiting_answers','Photo job must complete before answers.');
+   const answers={age:24,change:'hairline',symptoms:'none',father:'yes',fatherAge:'30s',maternal:'none',relatives:'unknown',care:'none'};
+   assert.equal((await guest.call(`/api/analyses/${id}/answers`,{method:'PUT',body:{answers}})).status,200);
+   assert.equal(await runOnce({store,config,providers}),true);
++  assert.deepEqual(await store.get(olderId),olderBefore,'Older unrelated analysis must stay untouched.');
++  const olderJob=check(await store.client.from('jobs').select('status,attempts').eq('analysis_id',olderId).single(),'older job guard');
++  assert.equal(olderJob.status,'pending');assert.equal(olderJob.attempts,0);
+   const ready=await store.get(id);paths.push(ready.report.character.path);
+   const teaser=await (await guest.call(`/api/analyses/${id}`)).json();
+   assert.equal(teaser.status,'ready');assert.equal(teaser.report,undefined);
+   for(const field of ['score','expectedAge','character','answers','sections']) assert.equal(teaser.teaser[field],undefined);
+   assert.equal((await guest.call(teaser.teaser.photos[0].url)).status,200);
+   assert.equal((await other.call(`/api/analyses/${id}`)).status,404);
+   assert.equal((await other.call(teaser.teaser.photos[0].url)).status,404);
+   const owner=await signIn(guest);await signIn(other);
+@@ -93,27 +101,21 @@
+   assert.equal((await (await guest.call('/api/records')).json()).records.length,1);
+   const shared=await guest.call(`/api/analyses/${id}/share`,{method:'POST',body:{}});
+   const share=await shared.json();assert.equal(shared.status,200);assert.match(share.title,/32/);
+   assert.equal((await other.call(new URL(share.url).pathname)).status,200);
+   assert.equal((await guest.call(`/api/analyses/${id}/share`,{method:'DELETE'})).status,204);
+   assert.equal((await other.call(new URL(share.url).pathname)).status,410);
+   assert.equal((await guest.call(`/api/analyses/${id}`,{method:'DELETE'})).status,204);
+   assert.equal((await guest.call(full.report.photos[0].url)).status,404);
+-  await store.cleanup();
++  await cleanupFixture(store,id);
+   assert.equal(await store.get(id),null);
+   for(const objectPath of paths) assert.ok((await store.client.storage.from(store.bucket).download(objectPath)).error,'Storage bytes must be removed.');
+   assert.equal(check(await store.client.from('storage_transfers').select('path').eq('analysis_id',id),'upload ledger cleanup').length,0);
+   console.log('PASS: real Supabase DB/Storage/Auth session, guest lock, cross-account denial, pre-answer job, claim RPC, sharing revoke, and physical file cleanup. AI fixtures injected; Kakao OAuth/send and paid AI not tested.');
+ } finally {
+   // Cleanup deliberately targets only the identifiers this run created.
+-  for(const id of ids) {
+-    const current=await store.get(id);
+-    if(current) {
+-      await store.modify(id,a=>{a.deletedAt=new Date().toISOString();});
+-      const ledger=check(await store.client.from('storage_transfers').select('path').eq('analysis_id',id),'test cleanup ledger');
+-      await store.removeObjects(ledger.map(row=>row.path));
+-      check(await store.client.from('analyses').delete().eq('id',id),'test row cleanup');
+-    }
++  for(const id of [...ids,...unrelatedIds]) {
++    await cleanupFixture(store,id);
+   }
+   for(const id of users) check(await store.client.auth.admin.deleteUser(id),'test user cleanup');
+   await new Promise(resolve=>server.close(resolve));
+ }
+--- baseline/tests/integration/vercel-live.mjs
++++ current/tests/integration/vercel-live.mjs
+@@ -1,27 +1,29 @@
+ // Root-owned, explicit real-deployment verification. Never uses user photos.
++// --queue-only uses a tracked empty analysis without photos/jobs/providers.
+ // Public checks are read-only; --analysis makes ONE paid Vertex observation.
+ import assert from 'node:assert/strict';
+ import {readFile,writeFile} from 'node:fs/promises';
+ import {setTimeout as delay} from 'node:timers/promises';
+ import {createClient} from '@supabase/supabase-js';
+ import {stableEventId} from '../../server/telemetry.mjs';
+ const project='eupycijlcomdqtnahezl';
+ const args=process.argv.slice(2);
+ assert.ok(args.includes(`--project=${project}`),'Explicit assigned project required.');
+ const supplied=args.find(a=>a.startsWith('--url='))?.slice(6);
+ const base=new URL(supplied||'');
+ assert.equal(base.protocol,'https:');assert.ok(base.hostname.endsWith('.vercel.app'));
+ assert.equal(base.origin,new URL(process.env.PRODUCTION_APP_URL||'').origin,'Use only the recorded verified deployment domain.');
+ assert.equal(new URL(process.env.SUPABASE_URL).hostname,`${project}.supabase.co`);
+-assert.ok(args.every(a=>a===`--project=${project}`||a===`--url=${supplied}`||a==='--analysis'));
+-const paid=args.includes('--analysis');
++assert.ok(args.every(a=>a===`--project=${project}`||a===`--url=${supplied}`||a==='--analysis'||a==='--queue-only'));
++const paid=args.includes('--analysis'),queueOnly=args.includes('--queue-only');
++assert.ok(!(paid&&queueOnly),'Select one explicit verification mode.');
+ const db=createClient(process.env.SUPABASE_URL,process.env.SUPABASE_SECRET_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
+-const evidence={checkedAt:new Date().toISOString(),origin:base.origin,mode:paid?'one-authored-Vertex-observation':'public-and-guest',checks:[],automaticPaidRetry:false};
++const evidence={checkedAt:new Date().toISOString(),origin:base.origin,mode:paid?'one-authored-Vertex-observation':queueOnly?'queue-without-provider':'public-and-guest',checks:[],automaticPaidRetry:false};
+ const checked=(r,label)=>{if(r.error)throw new Error(`${label} failed (${r.error.code||'database error'}).`);return r.data;};
+ function client(){const cookies=new Map();return {async call(path,{method='GET',body,form,origin=base.origin}={}){
+  const headers={Origin:origin,'Sec-Fetch-Site':'same-origin',Cookie:[...cookies].map(([k,v])=>`${k}=${v}`).join(';')};
+  if(body!==undefined)headers['Content-Type']='application/json';
+  const response=await fetch(new URL(path,base),{method,headers,body:form??(body===undefined?undefined:JSON.stringify(body)),redirect:'manual',signal:AbortSignal.timeout(45000)});
+  for(const value of response.headers.getSetCookie()){const pair=value.split(';')[0],sep=pair.indexOf('=');cookies.set(pair.slice(0,sep),pair.slice(sep+1));}
+  return response;
+ }};}
+@@ -50,44 +52,53 @@
+  await expect(await guest.call('/api/analyses',{method:'POST',origin:'https://unrelated.invalid',body:{}}),403,'cross-origin mutation denied');
+  const manifest=JSON.parse(await readFile(new URL('../../vercel.json',import.meta.url)));
+  for(const cron of manifest.crons||[])assert.ok([401,403,404,405].includes((await guest.call(cron.path)).status),'Unauthenticated cron denied.');
+  for(const [file,settings] of Object.entries(manifest.functions||{}))if(settings.experimentalTriggers?.some(t=>t.type?.startsWith('queue/'))){
+   const path='/'+file.replace(/\.(mjs|cjs|js|ts)$/,'');const response=await guest.call(path,{method:'POST',body:{}});
+   assert.ok([401,403,404,405].includes(response.status),'Queue callback must be private.');
+   evidence.checks.push({label:'public queue invocation denied',status:response.status});
+  }
+- if(paid){
++ if(paid||queueOnly){
+   const created=await (await expect(await guest.call('/api/analyses',{method:'POST',body:{consents:{adult:true,terms:true,roast:true}}}),201,'create authored fixture')).json();
+   analysisId=created.id;evidence.fixtureId=analysisId;
+   const eventIds=['consent_completed','analysis_started'].map(name=>stableEventId(name,analysisId));
+   const events=checked(await db.from('analytics_outbox').select('id,payload,status').in('id',eventIds),'fixture telemetry');
+   assert.equal(events.length,2);
+   for(const event of events)assert.equal(event.payload.event_properties.environment,'integration','Smoke events must not enter production charts.');
++  if(paid){
+   const form=new FormData();form.set('part','hairline');form.set('file',new Blob([await readFile(new URL('./fixtures/hairline.png',import.meta.url))],{type:'image/png'}),'authored-diagram.png');
+   await expect(await guest.call(`/api/analyses/${analysisId}/photos`,{method:'POST',form}),201,'upload authored fixture');
+   await expect(await other.call(`/api/analyses/${analysisId}`),404,'other guest denied');
+   await expect(await guest.call(`/api/analyses/${analysisId}/seal`,{method:'POST',body:{includeCrown:false}}),200,'seal before answers');
+   const settled=await waitUntil(async()=>{const a=await analysisRow();return a&&['retake','awaiting_answers','failed'].includes(a.status)&&a;},240000,'Deployed queue analysis');
+   assert.notEqual(settled.status,'failed','Actual deployed identity/provider must succeed.');assert.equal(settled.answers,null);
+   const ledger=checked(await db.from('ai_requests').select('id,document').eq('analysis_id',analysisId),'fixture usage');
+   assert.equal(ledger.length,1,'Exactly one paid observation; do not rerun on failure.');
+   assert.equal(ledger[0].document.provider,'vertex');assert.equal(ledger[0].document.status,'succeeded');
+   evidence.analysisStatus=settled.status;evidence.request={id:ledger[0].id,status:ledger[0].document.status,model:ledger[0].document.model,usage:ledger[0].document.usage,estimatedUsd:ledger[0].document.estimatedUsd};
+   const dto=await (await guest.call(`/api/analyses/${analysisId}`)).json();assert.equal(dto.report,undefined);
+   for(const key of ['score','expectedAge','answers','character'])assert.equal(dto.teaser[key],undefined);
++  evidence.photosBeforeAnswersVerified=true;evidence.clinicalAccuracyVerified=false;
++  }
+   await waitUntil(async()=>{const delivered=checked(await db.from('analytics_outbox').select('id,status').in('id',eventIds),'outbox delivery');return delivered.length===2&&delivered.every(event=>event.status==='sent');},45000,'Integration outbox delivery');
+   evidence.analyticsOutboxDelivered=true;
+-  evidence.photosBeforeAnswersVerified=true;evidence.clinicalAccuracyVerified=false;
++  if(queueOnly){
++   const a=await analysisRow();assert.equal(a.photos.length,0);assert.equal(a.answers,null);
++   const jobs=checked(await db.from('jobs').select('id').eq('analysis_id',analysisId),'tracked analysis jobs');
++   const requests=checked(await db.from('ai_requests').select('id').eq('analysis_id',analysisId),'tracked analysis requests');
++   assert.equal(jobs.length,0);assert.equal(requests.length,0);
++   evidence.providerJobsCreated=0;evidence.paidRequestsCreated=0;
++  }
+  }
+  evidence.status='passed';
+ }catch(error){evidence.status='failed';evidence.failure=error.message;process.exitCode=1;
+ }finally{
+  if(analysisId){
+   try{await expect(await guest.call(`/api/analyses/${analysisId}`,{method:'DELETE'}),204,'delete run-owned fixture');
+    await expect(await guest.call(`/api/analyses/${analysisId}`),404,'deleted fixture immediately blocked');
+    await waitUntil(async()=>!(await analysisRow()),150000,'Queue physical cleanup');evidence.fixtureCleanedByQueue=true;
+   }catch(error){evidence.cleanupFailure=error.message;process.exitCode=1;}
+  }
+- const target=new URL(`../../docs/superpowers/reports/vercel-live-${paid?'analysis':'public'}.json`,import.meta.url);
++ const target=new URL(`../../docs/superpowers/reports/vercel-live-${paid?'analysis':queueOnly?'queue':'public'}.json`,import.meta.url);
+  await writeFile(target,JSON.stringify(evidence,null,2)+'\n');
+  console.log(JSON.stringify(evidence));
+ }
+--- baseline/tests/server/app.test.mjs
++++ current/tests/server/app.test.mjs
+@@ -94,8 +94,23 @@
+ 
+ function rememberStoreClaim(store){return store.claimGuest.bind(store);}
+ 
+ test('share_attempted is accepted as a server event',async t=>{
+   const s=await setup(t),c=s.client(),id=await create(c);
+   const response=await c('/api/events',{method:'POST',body:{name:'share_attempted',eventId:crypto.randomUUID(),analysisId:id}});
+   assert.equal(response.status,204,await response.text());
+ });
++
++test('day-29 last-photo replacement never renews answers or a cache-shortened expiry',async t=>{
++  for (const shortened of [false,true]) {
++    const s=await setup(t),c=s.client(),id=await create(c);
++    await photo(c,id);await answer(c,id);
++    if(shortened)await s.store.modify(id,a=>{a.expiresAt=new Date(s.store.clock()+29.5*DAY).toISOString();a.cachedExpiresAt=a.expiresAt;});
++    const expiry=(await s.store.get(id)).expiresAt;
++    s.advance(29*DAY);await photo(c,id,'hairline','red');
++    assert.equal((await s.store.get(id)).expiresAt,expiry);
++    assert.deepEqual((await s.store.get(id)).answers,answers);
++    s.advance(shortened?DAY/2:DAY);
++    assert.equal((await c(`/api/analyses/${id}`)).status,404,'deny at the exact aggregate deadline before cleanup');
++    s.advance(DAY);await s.store.cleanup();assert.equal(await s.store.get(id),null);
++  }
++});
+NOTE: tests/server/integration-boundary.test.mjs was not in the supplied baseline; full current content follows.
+--- baseline/tests/server/integration-boundary.test.mjs
++++ current/tests/server/integration-boundary.test.mjs
+@@ -0,0 +1,21 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {readFile} from 'node:fs/promises';
++import {assertLocalFixtureTarget,verifyLocalFixtureDatabase,LocalFixtureStore,LOCAL_FIXTURE_URL,LOCAL_FIXTURE_ID} from '../integration/local-boundary.mjs';
++const env={SUPABASE_URL:LOCAL_FIXTURE_URL,SUPABASE_PROJECT_REF:LOCAL_FIXTURE_ID};
++test('fixture target fails before client creation for cloud, default local and production runtimes',()=>{
++ for(const changes of [{SUPABASE_URL:'https://eupycijlcomdqtnahezl.supabase.co'},{SUPABASE_URL:'http://127.0.0.1:56321'},{SUPABASE_URL:'http://localhost:55431'},{SUPABASE_PROJECT_REF:'eupycijlcomdqtnahezl'},{VERCEL:'1'},{NODE_ENV:'production'}])assert.throws(()=>assertLocalFixtureTarget({...env,...changes},['--local-fixtures']));
++ assert.throws(()=>assertLocalFixtureTarget(env,['--project=eupycijlcomdqtnahezl']));assert.doesNotThrow(()=>assertLocalFixtureTarget(env,['--local-fixtures']));
++});
++test('local fixture claim passes tracked IDs atomically and never touches older unrelated pending job',async()=>{
++ const jobs=[{id:'older',analysis_id:'unrelated',status:'pending',attempts:0},{id:'fixture',analysis_id:'owned',status:'pending',attempts:0}];
++ const client={async rpc(name,args){assert.equal(name,'claim_fixture_job');const job=jobs.find(j=>args.p_ids.includes(j.analysis_id));if(job){job.status='running';job.attempts++;}return {data:job,error:null};}};
++ const store=new LocalFixtureStore({env,ipSecret:'local'},['owned'],{client});assert.equal((await store.claim()).analysisId,'owned');assert.deepEqual(jobs[0],{id:'older',analysis_id:'unrelated',status:'pending',attempts:0});await assert.rejects(store.cleanup(),/tracked-ID/);
++});
++test('local marker is mandatory and SQL denies normal workers, with run-owned selection before row locks',async()=>{
++ await assert.rejects(verifyLocalFixtureDatabase({rpc:async()=>null}),/marker/);await verifyLocalFixtureDatabase({rpc:async()=>LOCAL_FIXTURE_ID});
++ const sql=await readFile(new URL('../integration/local-only.sql',import.meta.url),'utf8');
++ assert.match(sql,/public\.claim_job\(\)[\s\S]*raise exception 'Normal workers are forbidden/);
++ assert.match(sql,/for candidate in select id,analysis_id from public.jobs where analysis_id=any\(p_ids\) and status in/);
++ assert.match(sql,/for update skip locked/);
++});
+NOTE: tests/vercel/account.test.mjs was not in the supplied baseline; full current content follows.
+--- baseline/tests/vercel/account.test.mjs
++++ current/tests/vercel/account.test.mjs
+@@ -0,0 +1,29 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {createVercelBoundary,VERCEL_TARGET} from '../../scripts/vercel-account.mjs';
++function fixture(overrides={}){
++ const calls=[];const responses={
++  '/v2/user':{user:{id:VERCEL_TARGET.userId,email:VERCEL_TARGET.email,username:VERCEL_TARGET.username}},
++  [`/v2/teams/${VERCEL_TARGET.teamId}`]:{id:VERCEL_TARGET.teamId,slug:VERCEL_TARGET.scope},
++  [`/v9/projects/${VERCEL_TARGET.projectId}`]:{id:VERCEL_TARGET.projectId,name:VERCEL_TARGET.project,accountId:VERCEL_TARGET.teamId},...overrides};
++ const boundary=createVercelBoundary({cwd:'/fixture',readLink:()=>({projectId:VERCEL_TARGET.projectId,orgId:VERCEL_TARGET.teamId}),hasAuth:()=>true,env:{PATH:'/bin',VERCEL_TOKEN:'inherited-secret'},exec(_bin,args,options){calls.push({args,options});return JSON.stringify(responses[args[1]]);}});
++ return {boundary,calls};
++}
++test('repository CLI verifies exact account/team/project using exclusive auth before mutation',()=>{
++ const {boundary,calls}=fixture();boundary.run(['deploy','--prod','--yes']);
++ assert.equal(calls.length,4);for(const call of calls){assert.ok(call.args.includes('/fixture/.vercel/account'));assert.ok(call.args.includes('0minseouls-projects'));assert.equal(call.options.env.VERCEL_TOKEN,undefined);}
++ assert.equal(calls[3].args[0],'deploy');
++});
++test('mismatched account team project link or missing private auth fails closed',()=>{
++ for(const changes of [{'/v2/user':{user:{id:'wrong'}}},{[`/v2/teams/${VERCEL_TARGET.teamId}`]:{id:'wrong'}},{[`/v9/projects/${VERCEL_TARGET.projectId}`]:{id:'wrong'}}]){
++  const {boundary,calls}=fixture(changes);assert.throws(()=>boundary.run(['deploy','--prod']));assert.ok(calls.every(c=>c.args[0]==='api'));
++ }
++ for(const changes of [{readLink:()=>({projectId:'wrong'})},{hasAuth:()=>false}]){
++  let calls=0;const b=createVercelBoundary({readLink:()=>({projectId:VERCEL_TARGET.projectId,orgId:VERCEL_TARGET.teamId}),hasAuth:()=>true,exec:()=>calls++,...changes});assert.throws(()=>b.run(['deploy']));assert.equal(calls,0);
++ }
++});
++test('caller auth scope cwd overrides, debug and login are denied before CLI execution',()=>{
++ for(const args of [['login'],['logout'],['deploy','--token=x'],['deploy','-t','x'],['deploy','--scope','other'],['deploy','--global-config=/tmp'],['deploy','--cwd=/tmp'],['deploy','--debug'],['deploy','--project=other'],['deploy','--project','other'],['deploy','/other/path'],['build','--project=other'],['env','add','KEY','--project=other'],['api','/v2/user']]){
++  const {boundary,calls}=fixture();assert.throws(()=>boundary.run(args));assert.equal(calls.length,0);
++ }
++});
+NOTE: tests/vercel/maintenance.test.mjs was not in the supplied baseline; full current content follows.
+--- baseline/tests/vercel/maintenance.test.mjs
++++ current/tests/vercel/maintenance.test.mjs
+@@ -0,0 +1,39 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {SupabaseStore,DAY} from '../../server/store.mjs';
++import {maintainRuntime} from '../../server/runtime-maintenance.mjs';
++function fixture(){
++ const now=Date.now(),tables={analyses:[],photos:[],storage_transfers:[],revoked_accounts:[]},objects=new Set(),trace=[];
++ class Query{
++  constructor(table){this.table=table;this.filters=[];this.action='select';this.max=Infinity;}
++  select(){return this;}update(row){this.action='update';this.row=row;return this;}delete(){this.action='delete';return this;}
++  eq(key,value){this.filters.push(r=>r[key]===value);return this;}in(key,values){this.filters.push(r=>values.includes(r[key]));return this;}
++  lte(key,value){this.filters.push(r=>r[key]<=value);return this;}or(){this.filters.push(r=>r.document.deletedAt||Date.parse(r.document.expiresAt)<=now);return this;}
++  order(){return this;}limit(n){this.max=n;return this;}maybeSingle(){this.single=true;return this;}
++  then(resolve,reject){try{
++   const selected=tables[this.table].filter(r=>this.filters.every(f=>f(r))).slice(0,this.max);
++   if(this.action==='update'){for(const row of selected)Object.assign(row,this.row);trace.push({table:this.table,action:'update',row:this.row});}
++   if(this.action==='delete'){tables[this.table]=tables[this.table].filter(r=>!selected.includes(r));trace.push({table:this.table,action:'delete'});if(this.table==='analyses')tables.photos=tables.photos.filter(p=>!selected.some(a=>a.id===p.analysis_id));}
++   return Promise.resolve({data:this.single?selected[0]||null:selected,error:null}).then(resolve,reject);
++  }catch(error){return Promise.reject(error).then(resolve,reject);}}
++ }
++ const client={from:t=>new Query(t),rpc:async name=>({data:name==='runtime_due_transfers'?tables.storage_transfers:[],error:null}),
++  storage:{from:()=>({remove:async paths=>{paths.forEach(p=>objects.delete(p));return {data:[],error:null};}})},
++  auth:{admin:{async deleteUser(){trace.push({action:'auth'});throw new Error('Auth transport failed');}}}};
++ const store=new SupabaseStore({env:{},ipSecret:'local'},{client,clock:()=>now});return {tables,objects,trace,store,now};
++}
++test('production maintenance retains a full 25-pointer parent, then deletes on a short batch while uncertain recovery survives',async()=>{
++ const f=fixture(),expiresAt=new Date(f.now+DAY).toISOString();f.tables.analyses.push({id:'a',document:{id:'a',deletedAt:new Date(f.now).toISOString(),expiresAt,photos:[]}});
++ for(let i=0;i<26;i++){const path=`a/${i}`;f.tables.photos.push({path,analysis_id:'a'});f.tables.storage_transfers.push({path,analysis_id:'a',state:i===0?'pending':'settled',cleanup_requested:false,expires_at:expiresAt,created_at:new Date(f.now).toISOString()});f.objects.add(path);}
++ await maintainRuntime(f.store);assert.equal(f.tables.analyses.length,1,'full bounded pointer batch must retain parent');
++ const pending=f.tables.storage_transfers.find(p=>p.path==='a/0');assert.ok(pending);assert.equal(pending.cleanup_requested,true);
++ // An uncertain transfer commits after the first removal; the durable ledger repairs it.
++ f.objects.add('a/0');await maintainRuntime(f.store);
++ assert.equal(f.tables.analyses.length,0);assert.equal(f.objects.size,0);assert.equal(f.tables.storage_transfers.length,1);assert.equal(f.tables.storage_transfers[0].path,'a/0');
++});
++test('production maintenance persists account retry deadline before external Auth deletion throws',async()=>{
++ const f=fixture();f.tables.revoked_accounts.push({user_id:'u',auth_deleted:false,retry_at:new Date(f.now-1).toISOString()});
++ await assert.rejects(maintainRuntime(f.store),/Auth transport failed/);
++ assert.equal(f.tables.revoked_accounts[0].retry_at,new Date(f.now+3600000).toISOString());assert.equal(f.tables.revoked_accounts[0].auth_deleted,false);
++ assert.deepEqual(f.trace.map(r=>r.action),['update','auth']);
++});

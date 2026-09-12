@@ -1,0 +1,7 @@
+{
+  "at": "2026-09-12T11:35:30.513Z",
+  "projectId": "prj_p18qAtA4P5N0iGsJkGE28ldt3VW7",
+  "teamId": "team_USVQhzAzs57gIGsmuHIRKv3f",
+  "paused": false,
+  "reason": "All source review gates passed. Vercel blocks builds while project is paused; unpaused to deploy corrected source."
+}

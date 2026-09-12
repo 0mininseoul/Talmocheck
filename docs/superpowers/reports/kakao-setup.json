@@ -1,0 +1,18 @@
+{
+  "checkedAt": "2026-09-12T11:18:08.583Z",
+  "browser": "Aside",
+  "appId": "1575263",
+  "name": "탈모 판독기",
+  "javaScriptKeyFingerprintMatched": true,
+  "restApiKeyFingerprintMatched": true,
+  "savedDomain": "https://hair-loss-diagnostic.vercel.app",
+  "savedRedirectUri": "https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback",
+  "loginEnabled": true,
+  "note": "Aside resumed setup after transfer. Matched REST key callback, JS SDK domain, product-link web/default domain and login ON were saved and read back. Existing permission scopes and keys preserved. Portal warns that account-status/unlink webhook is unconfigured; no webhook endpoint was invented or registered.",
+  "restKeyRedirectUri": "https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback",
+  "javaScriptSdkDomain": "https://hair-loss-diagnostic.vercel.app",
+  "shareWebDomain": "https://hair-loss-diagnostic.vercel.app",
+  "shareDefaultWebDomain": "https://hair-loss-diagnostic.vercel.app",
+  "endUserOAuthVerified": false,
+  "messageSent": false
+}

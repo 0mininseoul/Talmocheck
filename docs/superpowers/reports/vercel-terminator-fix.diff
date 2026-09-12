@@ -1,0 +1,29 @@
+--- before/scripts/vercel-account.mjs
++++ after/scripts/vercel-account.mjs
+@@ -36,8 +36,9 @@
+    project.name!==VERCEL_TARGET.project||project.accountId!==VERCEL_TARGET.teamId)throw new Error('Repository Vercel account/team/project mismatch.');
+  }
+  function run(args,{input}={}){
++  // A terminator would turn our appended identity flags into positional values.
+   if(!Array.isArray(args)||!['deploy','inspect','ls','list','env','build','pull'].includes(args[0])||
+-   args.some(a=>typeof a!=='string'||/^(?:--(?:token|scope|team|project|name|global-config|local-config|cwd|debug)(?:=|$)|-[tSAQd](?:$|[^-]))/.test(a)))throw new Error('Unsupported Vercel command or identity override.');
++   args.some(a=>typeof a!=='string'||a==='--'||/^(?:--(?:token|scope|team|project|name|global-config|local-config|cwd|debug)(?:=|$)|-[tSAQd](?:$|[^-]))/.test(a)))throw new Error('Unsupported Vercel command or identity override.');
+   if(args[0]==='env'&&!['add','ls','list','pull','rm','remove','update'].includes(args[1]))throw new Error('Unsupported Vercel environment operation.');
+   if(args[0]==='deploy'&&args.slice(1).some(a=>!['--prod','--yes','--force','--prebuilt','--archive=tgz'].includes(a)))throw new Error('Only deployment of the verified repository link is allowed.');
+   verify();return invoke(args,input);
+--- before/tests/vercel/account.test.mjs
++++ after/tests/vercel/account.test.mjs
+@@ -27,3 +27,13 @@
+   const {boundary,calls}=fixture();assert.throws(()=>boundary.run(args));assert.equal(calls.length,0);
+  }
+ });
++
++test('bare argument terminator is denied for every allowed command before any CLI access',()=>{
++ for(const command of [['env','ls'],['build'],['inspect'],['ls'],['list'],['pull'],['deploy']]){
++  for(const args of [[...command,'--'],[...command,'--','--scope','unrelated']]){
++   const {boundary,calls}=fixture();
++   assert.throws(()=>boundary.run(args),/Unsupported Vercel command or identity override/);
++   assert.equal(calls.length,0,'even identity readback must not execute with a terminator');
++  }
++ }
++});

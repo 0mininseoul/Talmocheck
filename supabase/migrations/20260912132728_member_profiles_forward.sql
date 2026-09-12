@@ -133,6 +133,16 @@ end $$;
 revoke all on function public.create_analysis(uuid,jsonb,uuid) from public,anon,authenticated;
 grant execute on function public.create_analysis(uuid,jsonb,uuid) to service_role;
 
+create or replace function public.claim_guest(p_hash text,p_user uuid) returns void
+language plpgsql security invoker set search_path='' as $$
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user::text,0));
+ if exists(select 1 from public.revoked_accounts where user_id=p_user) then raise exception 'account revoked';end if;
+ update public.analyses set revision=revision+1,document=jsonb_set(jsonb_set(jsonb_set(document,'{userId}',to_jsonb(p_user::text)),'{guestHash}','null'),'{revision}',to_jsonb(revision+1)) where document->>'guestHash'=p_hash and document->>'userId' is null and document->>'deletedAt' is null and (document->>'expiresAt')::timestamptz>now();
+end $$;
+revoke all on function public.claim_guest(text,uuid) from public,anon,authenticated;
+grant execute on function public.claim_guest(text,uuid) to service_role;
+
 create function public.get_member_profile(p_user uuid) returns jsonb
 language sql stable security invoker set search_path='' as $$
  select case when p.user_id is null then null else jsonb_build_object(

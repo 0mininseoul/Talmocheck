@@ -128,13 +128,14 @@ begin
   end if;
  end loop;
  foreach role_name in array array['anon','authenticated'] loop
-  foreach function_signature in array array['public.get_member_profile(uuid)','public.save_member_profile(uuid,jsonb,timestamp with time zone)','public.delete_member_profile(uuid)','public.admin_get_member_profile(uuid)','public.commit_member_profile_photo(text)','public.block_account(uuid)','public.runtime_due_profile_media_transfers()','public.create_analysis(uuid,jsonb,uuid)'] loop
+  foreach function_signature in array array['public.get_member_profile(uuid)','public.save_member_profile(uuid,jsonb,timestamp with time zone)','public.delete_member_profile(uuid)','public.admin_get_member_profile(uuid)','public.commit_member_profile_photo(text)','public.block_account(uuid)','public.claim_guest(text,uuid)','public.runtime_due_profile_media_transfers()','public.create_analysis(uuid,jsonb,uuid)'] loop
    if has_function_privilege(role_name,function_signature,'EXECUTE') then raise exception 'Private profile RPC % exposed to %',function_signature,role_name;end if;
   end loop;
  end loop;
  if not has_table_privilege('service_role','public.member_profiles','SELECT') or
     not has_function_privilege('service_role','public.save_member_profile(uuid,jsonb,timestamp with time zone)','EXECUTE') or
     not has_function_privilege('service_role','public.block_account(uuid)','EXECUTE') or
+    not has_function_privilege('service_role','public.claim_guest(text,uuid)','EXECUTE') or
     not has_function_privilege('service_role','public.create_analysis(uuid,jsonb,uuid)','EXECUTE') then
   raise exception 'Service role profile access missing';
  end if;

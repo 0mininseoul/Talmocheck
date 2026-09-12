@@ -22,6 +22,11 @@ test('production environment sync includes the server-only Kakao unlink key',()=
  assert.match(source,/const keys=\[[^\n]*'ADMIN_GOOGLE_EMAILS'/);
  assert.doesNotMatch(source,/excluded:\[[^\n]*'KAKAO_ADMIN_KEY'/);
 });
+test('Vercel routes standalone signup and policy pages through the server app',()=>{
+ const config=JSON.parse(readFileSync(new URL('../../vercel.json',import.meta.url),'utf8'));
+ const rewrites=new Map(config.rewrites.map(({source,destination})=>[source,destination]));
+ for(const source of ['/signup','/terms','/privacy'])assert.equal(rewrites.get(source),'/api/app');
+});
 
 function fixture(overrides={}){
  const calls=[];const responses={

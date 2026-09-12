@@ -61,6 +61,18 @@
       "destination": "/api/app"
     },
     {
+      "source": "/signup",
+      "destination": "/api/app"
+    },
+    {
+      "source": "/terms",
+      "destination": "/api/app"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/api/app"
+    },
+    {
       "source": "/capture",
       "destination": "/api/app"
     },

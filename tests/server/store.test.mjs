@@ -66,7 +66,7 @@ test('profile PII stays out of Amplitude documents, admin aggregates and runtime
  const admin={overview:await ops.overview({from:new Date(now-DAY).toISOString(),to:new Date(now+DAY).toISOString()}),analyses:await ops.list('analyses',{page:1,limit:20,offset:0}),users:await ops.listUsers({page:1,limit:20,offset:0})};
  const logs=[],dispatcher=createDispatcher({config,store,send:async()=>{throw new Error('offline');},logger:(...values)=>logs.push(values)});assert.equal(await dispatcher.recoverCommitted(),false);assert.deepEqual(logs,[[]]);
  const forbidden=/member@example\.com|홍길동|\+821012345678|모발왕/;
- assert.doesNotMatch(JSON.stringify([...ops.outbox.values()]),forbidden);assert.doesNotMatch(JSON.stringify(admin),forbidden);assert.doesNotMatch(JSON.stringify(logs),forbidden);
+ assert.doesNotMatch(JSON.stringify([...ops.outbox.values()]),forbidden);assert.doesNotMatch(JSON.stringify({overview:admin.overview,analyses:admin.analyses}),forbidden);assert.equal(admin.users.items[0].name,'홍길동');assert.doesNotMatch(JSON.stringify(admin.users),/profiles\/|avatar\.webp/);assert.doesNotMatch(JSON.stringify(logs),forbidden);
  const sources=(await Promise.all(['store.mjs','operations.mjs','telemetry.mjs','dispatch.mjs'].map(file=>readFile(new URL(`../../server/${file}`,import.meta.url),'utf8')))).join('\n');assert.doesNotMatch(sources,/console\.(?:log|error)\([^\n]*(?:profile|document|p_document|previous_document|next_document)/i);
  assert.equal([...ops.outbox.values()][0].payload.event_properties.utm_source,'profile-test');
 });

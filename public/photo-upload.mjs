@@ -1,13 +1,50 @@
 export const SOURCE_LIMIT=10*1024*1024,UPLOAD_LIMIT=750000,LONG_EDGE=1600;
-const unsupported=()=>new Error('이 사진 형식을 읽지 못했어요. JPEG 또는 PNG로 바꿔 다시 올려주세요.');
+const unsupported=()=>new Error('사진을 읽지 못했어요. 다른 사진으로 다시 시도해주세요.');
 const stale=()=>Object.assign(new Error('사진 선택이 변경됐어요.'),{name:'AbortError'});
-export async function preparePhoto(file,{decode=(source)=>createImageBitmap(source,{imageOrientation:'from-image'}),canvasFactory=()=>document.createElement('canvas'),isCurrent=()=>true}={}){
+const heicBrands = new Set(['heic','heix','hevc','hevx','mif1','msf1']);
+export async function photoFormat(file) {
+  const bytes = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+  const text = (from, to) => String.fromCharCode(...bytes.slice(from, to));
+  if (text(4, 8) === 'ftyp') {
+    for (let offset = 8; offset + 4 <= bytes.length; offset += 4) {
+      if (offset !== 12 && heicBrands.has(text(offset, offset + 4))) return 'heic';
+    }
+  }
+  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
+  if (bytes[0] === 137 && text(1, 4) === 'PNG') return 'image/png';
+  if (text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP') return 'image/webp';
+  if (['image/heic','image/heif','image/heic-sequence','image/heif-sequence'].includes(file.type)) return 'heic';
+  return ['image/jpeg','image/png','image/webp'].includes(file.type) ? file.type : null;
+}
+async function decodeNative(file) {
+  if (typeof createImageBitmap === 'function') {
+    try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { /* Safari may support HEIC only through HTMLImageElement. */ }
+  }
+  const url = URL.createObjectURL(file), image = new Image();
+  try {
+    await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+    image.width = image.naturalWidth; image.height = image.naturalHeight;
+    image.close = () => { image.src = ''; };
+    return image;
+  } finally { URL.revokeObjectURL(url); }
+}
+export async function decodePhoto(file, { format, isCurrent } = {}) {
+  try { return await decodeNative(file); }
+  catch {
+    if (format !== 'heic') throw unsupported();
+    const { decodeHeicPhoto } = await import('./heic-photo.mjs');
+    return decodeHeicPhoto(file, { isCurrent });
+  }
+}
+export async function preparePhoto(file,{decode=decodePhoto,canvasFactory=()=>document.createElement('canvas'),isCurrent=()=>true}={}){
   if(!file||file.size===0)throw new Error('비어 있는 사진은 사용할 수 없어요.');
   if(file.size>SOURCE_LIMIT)throw new Error('사진은 한 장당 10MB 이하로 올려주세요.');
-  if(!['image/jpeg','image/png','image/webp'].includes(file.type))throw unsupported();
+  const format = await photoFormat(file);
+  if (!format) throw unsupported();
+  if (!isCurrent()) throw stale();
   let bitmap,canvas;
   try{
-    try{bitmap=await decode(file);}catch{throw unsupported();}
+    try{bitmap=await decode(file, {format, isCurrent});}catch(error){if(error.name === 'AbortError') throw error; throw new Error(error.message || unsupported().message);}
     if(!isCurrent())throw stale();
     if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>40_000_000)throw new Error('사진 해상도가 너무 커요. 크기를 줄여 다시 올려주세요.');
     canvas=canvasFactory();const context=canvas.getContext('2d');if(!context)throw unsupported();

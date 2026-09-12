@@ -22,3 +22,14 @@
 @keyframes pulse{50%{opacity:.45;transform:scale(.8)}}
 @media(max-width:760px){.product-device{height:100dvh}.result-hero .photoarea{height:clamp(190px,32dvh,280px)}}
 @media(max-height:650px){.analysis-visual{max-height:180px}.analysis-steps li{padding:8px}.result-hero .photoarea{height:190px}.result-stat{padding:11px}.result-stat .stat-value{font-size:34px}.report-section h2{font-size:23px}}
+
+/* Desktop and mobile live capture share the same upload confirmation flow. */
+.camera-dialog{width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 32px);padding:0;border:0;border-radius:24px;background:#fff;color:#17212d;overflow:auto}
+.camera-dialog::backdrop{background:rgba(10,18,25,.7)}
+.camera-box{padding:24px;display:grid;gap:14px}
+.camera-heading{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.camera-heading h2{font-size:22px;margin:0}
+.camera-heading button{border:0;background:#f2f4f6;border-radius:50%;width:40px;height:40px;font-size:28px;cursor:pointer}
+.camera-box p{font-size:14px;line-height:1.6;margin:0;color:#526170}
+.camera-box video{display:block;width:100%;max-height:50dvh;aspect-ratio:4/3;object-fit:contain;background:#111;border-radius:16px}
+.camera-box [hidden]{display:none}

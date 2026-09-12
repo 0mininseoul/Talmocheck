@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHmac} from 'node:crypto';
 import {createApp} from '../../server/app.mjs';
 import {loadConfig} from '../../server/config.mjs';
 import {MemoryStore,DAY} from '../../server/store.mjs';
@@ -65,3 +65,44 @@ test('private stored detail strips aggregate internals, audits before disclosure
 test('delete and share revoke respect domain tombstones, revoke old media and audit outcome',async t=>{const s=await setup(t),a=await analysis(s);await s.store.addShare({token:'test-token',analysisId:a.id,audience:'full',expiresAt:a.expiresAt});const detail=await (await s.call('/api/admin/analyses/'+a.id)).json();assert.equal((await s.call(`/api/admin/analyses/${a.id}/share`,{method:'DELETE'})).status,200);assert.equal(await s.store.getShare('test-token'),null);const response=await s.call('/api/admin/analyses/'+a.id,{method:'DELETE'});assert.equal(response.status,202);assert.equal((await response.json()).status,'deletion_pending');assert.equal((await s.call(detail.analysis.photos[0].url)).status,404);assert.equal((await s.store.get(a.id)).generation,2);assert.equal((await s.call('/api/admin/analyses/'+a.id)).status,404);assert.equal((await s.call('/api/admin/analyses/'+a.id,{method:'DELETE'})).status,404);assert.equal(s.ops.audits.at(-1).outcome,'failed');});
 test('revoked/deleted account cannot expose private analyses or media',async t=>{const s=await setup(t),a=await analysis(s);const d=await (await s.call('/api/admin/analyses/'+a.id)).json();s.ops.revoked.add(member);assert.equal((await s.call(d.analysis.photos[0].url)).status,404);assert.equal((await s.call('/api/admin/analyses/'+a.id)).status,404);assert.equal((await (await s.call('/api/admin/analyses')).json()).total,0);s.ops.revoked.add(admin);assert.equal((await s.call('/api/admin/overview')).status,401);});
 test('KST boundary and actual object bytes differ correctly from photo metadata',async t=>{const s=await setup(t);await analysis(s,{createdAt:'2026-09-11T14:59:59.000Z'});await analysis(s,{createdAt:'2026-09-11T15:00:00.000Z',status:'failed'});const d=await (await s.call('/api/admin/overview?days=1')).json();assert.equal(d.window.from,'2026-09-11T15:00:00.000Z');assert.equal(d.window.timezone,'Asia/Seoul');assert.equal(d.analyses,1);assert.equal(d.failed,1);assert.equal(d.storage.objectCount,6);assert.equal(d.storage.bytes,78);assert.equal(d.lastProcessingAt,null);assert.throws(()=>windowFor('2'),/기간/);});
+
+test('member detail exposes stored profile and retained first acquisition without provider internals',async t=>{
+  const s=await setup(t);
+  await s.store.saveProfile(member,{nickname:'회원닉',email:'member@example.com',name:'홍길동',gender:'male',birthyear:'1995',phoneNumber:'+821012345678'});
+  const hash=createHmac('sha256',s.config.ipSecret).update(`user:${member}`).digest('hex');
+  const at=new Date(s.store.clock()).toISOString();
+  s.ops.outbox.set('first',{createdAt:at,payload:{user_id:hash,event_properties:{utm_source:'instagram',utm_medium:'social',utm_campaign:'launch',referrer_host:'example.com',secret:'NEVER_RETURN'}}});
+  s.ops.outbox.set('other',{createdAt:at,payload:{user_id:'unrelated',event_properties:{utm_source:'other'}}});
+  const d=await (await s.call('/api/admin/users/'+member)).json();
+  assert.equal(d.user.name,'홍길동');assert.equal(d.user.nickname,'회원닉');assert.equal(d.user.phoneNumber,'+821012345678');assert.equal(d.user.birthyear,'1995');assert.equal(d.user.gender,'male');
+  assert.deepEqual(d.user.acquisition,{source:'instagram',medium:'social',campaign:'launch',referrer:'example.com',observedAt:at});
+  assert.equal(d.user.profileImageUrl,null);assert.doesNotMatch(JSON.stringify(d),/NEVER_RETURN/);
+  const absent=await (await s.call('/api/admin/users/'+emptyMember)).json();assert.equal(absent.user.acquisition,null);
+  s.advance(31*DAY);assert.equal((await (await s.call('/api/admin/users/'+member)).json()).user.acquisition,null);
+});
+test('admin profile image requires admin signature and revokes after replacement, deletion or expiry',async t=>{
+  const s=await setup(t),path=`profiles/${member}/profile.webp`,at=new Date(s.store.clock()).toISOString();
+  await s.store.saveProfile(member,{nickname:'닉네임'});
+  s.store.profileMedia.set(member,{path,updatedAt:at});
+  // Isolate authorization and races from image transformation.
+  s.store.readProfilePhoto=async()=>Buffer.from('profile-image');
+  const detail=async()=> (await (await s.call('/api/admin/users/'+member)).json());
+  const url=(await detail()).user.profileImageUrl;
+  assert.equal((await s.call(url)).status,200);assert.equal(s.ops.audits.at(-1).action,'user_profile_media');
+  assert.equal((await s.call(url,{who:'member'})).status,403);
+  assert.equal((await s.call(url.replace(member,emptyMember))).status,404);
+  s.advance(60001);assert.equal((await s.call(url)).status,404);
+  const next=(await detail()).user.profileImageUrl;
+  s.store.profileMedia.get(member).updatedAt='replacement';assert.equal((await s.call(next)).status,404);
+  const replaced=(await detail()).user.profileImageUrl;
+  s.store.readProfilePhoto=async()=>{s.ops.revoked.add(member);return Buffer.from('private');};
+  assert.equal((await s.call(replaced)).status,404);
+  assert.equal((await s.call('/api/admin/users/'+member)).status,404);
+});
+test('admin answers keep uploaded crown but result photos match user selected analysis scope',async t=>{
+ const s=await setup(t),a=await analysis(s);
+ await s.store.modify(a.id,current=>{current.includeCrown=false;current.photos.push({part:'crown',path:`${a.id}/crown.webp`,thumbnailPath:`${a.id}/crown-thumb.webp`});});
+ let d=await(await s.call('/api/admin/analyses/'+a.id)).json();
+ assert.deepEqual(d.analysis.photos.map(p=>p.part),['hairline','crown']);assert.deepEqual(d.analysis.report.photos.map(p=>p.part),['hairline']);
+ await s.store.modify(a.id,current=>{current.includeCrown=true;});d=await(await s.call('/api/admin/analyses/'+a.id)).json();assert.deepEqual(d.analysis.report.photos.map(p=>p.part),['hairline','crown']);
+});

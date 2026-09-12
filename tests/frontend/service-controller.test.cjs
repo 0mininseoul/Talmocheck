@@ -13,7 +13,7 @@ function harness(){
   const context={document,location,history:{pushState(_a,_b,path){location.pathname=path;},replaceState(_a,_b,path){location.pathname=path;}},matchMedia:()=>({matches:true}),URL,URLSearchParams,Intl,crypto:{},console,
     setTimeout(fn){const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);},setInterval(){return ++timerId;},clearInterval(){},
     fetch(path,options){return new Promise(resolve=>requests.push({path,options,resolve(payload,status=200){resolve({status,ok:status<400,json:async()=>payload});}}));}};
-  context.window={HairAppCore:core,addEventListener(name,fn){events[name]=fn;}};
+  context.window={HairAppCore:core,HairReportView:require('../../public/report-view.js'),addEventListener(name,fn){events[name]=fn;}};
   vm.createContext(context);
   const source=fs.readFileSync(require.resolve('../../public/app.js'),'utf8').replace('  boot();','  window.controller = {state,boot,loadResult,loadRecords,renderLanding,refreshMediaEnvelope,prepareShare,saveNote,retryCharacter};');
   vm.runInContext(source,context);
@@ -70,7 +70,7 @@ test('stale character retry and feedback errors cannot change the new view',asyn
  h.reply('/api/analyses/A/feedback',{error:{message:'STALE FEEDBACK'}},500);await tick();assert.doesNotMatch(h.toast.textContent,/STALE/);assert.equal(h.state.route,'landing');
 });
 test('capture chooser advertises only verified preprocessing formats',()=>{
- const h=harness();h.click({action:'retake-hairline'});assert.match(h.app.innerHTML,/JPEG · PNG · WebP/);assert.doesNotMatch(h.app.innerHTML,/HEIC|HEIF|image\/heic|\.heif/);
+ const h=harness();h.click({action:'retake-hairline'});assert.match(h.app.innerHTML,/JPEG · PNG · WebP/);assert.match(h.app.innerHTML,/image\/heic/);assert.match(h.app.innerHTML,/\.heif/);
 });
 
 

@@ -9,7 +9,7 @@ function harness(){
   const element=()=>({innerHTML:'',textContent:'',hidden:true,scrollTop:0,dataset:{},isConnected:true,value:'',addEventListener(){},querySelector(){return null;},querySelectorAll(){return [];},showModal(){this.open=true;},close(){this.open=false;}});
   const nodes=new Map(),node=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
   const document={getElementById:node,querySelector(){return null;},querySelectorAll(){return [];},addEventListener(name,fn){events[name]=fn;},referrer:''};
-  const location={pathname:'/',search:'',href:'https://local.invalid/'};
+  const location={pathname:'/',search:'',href:'https://local.invalid/',assigned:null,assign(path){this.assigned=path;this.pathname=new URL(path,this.href).pathname;}};
   const context={document,location,history:{pushState(_a,_b,path){location.pathname=path;},replaceState(_a,_b,path){location.pathname=path;}},matchMedia:()=>({matches:true}),URL,URLSearchParams,Intl,crypto:{},console,
     setTimeout(fn){const id=++timerId;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);},setInterval(){return ++timerId;},clearInterval(){},
     fetch(path,options){return new Promise(resolve=>requests.push({path,options,resolve(payload,status=200){resolve({status,ok:status<400,json:async()=>payload});}}));}};
@@ -20,7 +20,7 @@ function harness(){
   const controller=context.window.controller;controller.state.authenticated=true;controller.state.records=[{id:'A',note:''},{id:'B',note:''}];
   function reply(path,payload,status=200){const req=requests.find(r=>r.path===path&&!r.done);assert.ok(req,`pending ${path}`);req.done=true;req.resolve(payload,status);}
   function click(dataset){const target={dataset,closest(selector){return selector==='[data-nav]'?(dataset.nav?this:null):selector==='button'?this:null;}};events.click({target,preventDefault(){}});}
-  return {...controller,requests,reply,click,nodes,timers,app:node('app'),toast:node('toast')};
+  return {...controller,requests,reply,click,nodes,timers,location,app:node('app'),toast:node('toast')};
 }
 const report=id=>({status:'ready',report:{id,score:40,age:24,scope:'hairline',createdAt:'2026-09-12',roast:`REPORT-${id}`,photos:[],sections:[],character:{status:'failed'}}});
 test('actual controller rejects A after B has rendered and stale load errors',async()=>{
@@ -77,6 +77,16 @@ test('capture chooser advertises only verified preprocessing formats',()=>{
 test('initial boot cannot navigate or restore session after another navigation',async()=>{
  const h=harness(),boot=h.boot();h.renderLanding();h.reply('/api/config',{demo:false});await boot;
  assert.equal(h.state.route,'landing');assert.ok(!h.requests.some(r=>r.path==='/api/session'));
+});
+test('incomplete member boot redirects only the member records destination to signup',async()=>{
+ const records=harness();records.location.pathname='/records';records.location.href='https://local.invalid/records';const boot=records.boot();records.reply('/api/config',{demo:false});await tick();records.reply('/api/session',{authenticated:true,onboardingComplete:false,onboardingRequired:true,admin:false});await tick();records.reply('/api/admin/session',{authenticated:true,admin:false});await boot;
+ assert.equal(records.location.assigned,'/signup?next=%2Frecords');
+ const landing=harness(),landingBoot=landing.boot();landing.reply('/api/config',{demo:false});await tick();landing.reply('/api/session',{authenticated:true,onboardingComplete:false,onboardingRequired:true,admin:false});await tick();landing.reply('/api/admin/session',{authenticated:true,admin:false});await landingBoot;
+ assert.equal(landing.location.assigned,null);assert.equal(landing.state.route,'landing');
+});
+test('incomplete member records navigation redirects to signup and logout clears onboarding state',async()=>{
+ const h=harness();h.state.onboardingRequired=true;h.click({nav:'records'});assert.equal(h.location.assigned,'/signup?next=%2Frecords');
+ const other=harness();other.state.onboardingRequired=true;other.click({action:'logout'});other.click({action:'confirm-ok'});assert.equal(other.state.onboardingRequired,false);
 });
 test('share revocation resumes current result media refresh without preparing a new share',async()=>{
  const h=harness(),a=h.loadResult('A'),payload=report('A');payload.report.photos=[{part:'hairline',url:'/api/media?expires=9999999999999'}];h.reply('/api/analyses/A',payload);await a;

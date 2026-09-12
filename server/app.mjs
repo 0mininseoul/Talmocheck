@@ -137,7 +137,10 @@ export function createApp({config=loadConfig(),store=config.demo?new MemoryStore
   app.use('/api',(_req,_res,next)=>next(new AppError('NOT_FOUND','요청을 찾을 수 없어요.',404)));
   app.use(express.static(path.join(root,'public'),{index:'index.html',maxAge:0}));
   app.get('/admin',(_req,res)=>res.sendFile(path.join(root,'public/admin.html')));
-  app.get(['/', '/capture','/questions','/analyzing','/result/:id','/records','/signup'],(_req,res)=>res.sendFile(path.join(root,'public/index.html')));
+  app.get('/signup',(_req,res)=>res.sendFile(path.join(root,'public/signup.html')));
+  app.get('/terms',(_req,res)=>res.sendFile(path.join(root,'public/terms.html')));
+  app.get('/privacy',(_req,res)=>res.sendFile(path.join(root,'public/privacy.html')));
+  app.get(['/', '/capture','/questions','/analyzing','/result/:id','/records'],(_req,res)=>res.sendFile(path.join(root,'public/index.html')));
   app.use((error,req,res,_next)=>{if(res.headersSent)return;const uploadError=error instanceof multer.MulterError;const status=error.status|| (uploadError?413:500);const code=error instanceof AppError?error.code:uploadError?'UPLOAD_LIMIT':status===413?'REQUEST_TOO_LARGE':status===400?'INVALID_REQUEST':'INTERNAL_ERROR';const message=error instanceof AppError?error.message:uploadError?'사진은 한 장당 10MB 이하로 올려주세요.':status===413?'요청 크기가 너무 커요.':status===400?'요청 형식을 확인해주세요.':'요청을 처리하지 못했어요. 잠시 뒤 다시 시도해주세요.';res.status(status>=400&&status<=599?status:500).json({error:{code,message}});});
   return app;
 }

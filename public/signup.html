@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f4fbfa">
+  <meta name="description" content="탈모 판독기 회원가입에 필요한 카카오 계정 정보를 확인하고 보완합니다.">
+  <title>회원가입 · 탈모 판독기</title>
+  <link rel="icon" type="image/png" href="/assets/brand/bald-mark.png">
+  <link rel="stylesheet" href="/signup.css">
+  <script defer src="/signup.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="탈모 판독기 홈으로">
+      <img src="/assets/brand/bald-mark.png" alt="" width="34" height="34">
+      <span><strong>탈모 판독기</strong><small>AI로 보는 내 머리</small></span>
+    </a>
+    <span class="step-label">회원 정보 입력</span>
+  </header>
+
+  <main class="signup-shell">
+    <section class="intro" aria-labelledby="signup-title">
+      <p class="eyebrow">MEMBER PROFILE</p>
+      <h1 id="signup-title">내 기록을 이어서<br>볼 정보를 확인해요.</h1>
+      <p>아래 정보는 본인 확인과 나이에 맞는 결과, 회원 기록 관리에 필요해요. 입력 항목은 모두 필수예요.</p>
+      <div class="privacy-note"><span aria-hidden="true">✓</span><p>입력한 정보는 회원가입 처리에만 사용하며, 완료 전에 탈퇴할 수 있어요.</p></div>
+    </section>
+
+    <section class="form-card" aria-label="회원 필수 정보">
+      <form id="signup-form" novalidate>
+        <section class="automatic-card" aria-labelledby="automatic-title">
+          <span class="automatic-icon" aria-hidden="true">✓</span>
+          <div><h2 id="automatic-title">카카오에서 자동으로 확인해요</h2><p>닉네임·프로필 사진·카카오계정 이메일은 카카오 로그인에서 자동으로 확인해요.</p><small id="automatic-status" aria-live="polite">로그인 후 확인 상태가 표시됩니다.</small></div>
+        </section>
+
+        <div class="field-row">
+          <label for="name">이름 <span class="required-mark">필수</span></label>
+          <input id="name" name="name" type="text" required minlength="2" maxlength="50" autocomplete="name" aria-describedby="name-error">
+          <p class="field-error" id="name-error" aria-live="polite"></p>
+        </div>
+
+        <fieldset class="field-row" id="gender-group" aria-describedby="gender-error">
+          <legend>성별 <span class="required-mark">필수</span></legend>
+          <div class="segmented">
+            <label><input type="radio" name="gender" value="male" required><span>남성</span></label>
+            <label><input type="radio" name="gender" value="female" required><span>여성</span></label>
+          </div>
+          <p class="field-error" id="gender-error" aria-live="polite"></p>
+        </fieldset>
+
+        <div class="field-row">
+          <label for="birthyear">출생연도 <span class="required-mark">필수</span></label>
+          <input id="birthyear" name="birthyear" type="text" required pattern="[0-9]{4}" inputmode="numeric" maxlength="4" autocomplete="bday-year" aria-describedby="birthyear-help birthyear-error">
+          <small id="birthyear-help">4자리 숫자로 입력해주세요.</small>
+          <p class="field-error" id="birthyear-error" aria-live="polite"></p>
+        </div>
+
+        <div class="field-row">
+          <label for="phone-number">전화번호 <span class="required-mark">필수</span></label>
+          <input id="phone-number" name="phoneNumber" type="tel" required maxlength="18" autocomplete="tel" inputmode="tel" aria-describedby="phone-help phone-error">
+          <small id="phone-help">010 번호 또는 +82 형식</small>
+          <p class="field-error" id="phone-error" aria-live="polite"></p>
+        </div>
+
+        <section class="consents" aria-labelledby="consent-title">
+          <div class="consent-heading"><h2 id="consent-title">필수 동의</h2><span>모두 필수</span></div>
+          <label class="consent-check"><input id="terms-accepted" name="termsAccepted" type="checkbox" required><span><a href="/terms" target="_blank" rel="noopener">이용약관</a>에 동의합니다.</span></label>
+          <label class="consent-check"><input id="privacy-accepted" name="privacyAccepted" type="checkbox" required><span><a href="/privacy" target="_blank" rel="noopener">개인정보 수집·이용</a>에 동의합니다.</span></label>
+        </section>
+
+        <div class="form-actions">
+          <p id="form-status" role="status" aria-live="polite"></p>
+          <button class="submit-button" id="signup-submit" type="submit" disabled>회원가입 완료</button>
+          <button class="withdraw-button" type="button" data-action="withdraw">가입을 취소하고 탈퇴</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <dialog id="withdraw-dialog" aria-labelledby="withdraw-title">
+    <div class="dialog-card">
+      <h2 id="withdraw-title">가입을 취소할까요?</h2>
+      <p>임시 회원 정보와 로그인 상태가 삭제됩니다. 게스트로 만든 결과는 회원 기록으로 연결되지 않아요.</p>
+      <div class="dialog-actions">
+        <button type="button" data-action="cancel-withdraw">계속 입력</button>
+        <button class="danger" type="button" data-action="confirm-withdraw">탈퇴하기</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

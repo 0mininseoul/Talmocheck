@@ -27,7 +27,7 @@
   const visibleRoast = value => state.config.demo ? String(value || '').replace(/^\[데모 예시\]\s*/, '') : String(value || '');
 
   const state = {
-    config: { demo: false, kakaoJavaScriptKey: '' }, authenticated: false,
+    config: { demo: false, kakaoJavaScriptKey: '' }, authenticated: false, onboardingRequired: false,
     route: 'landing', analysisId: null, analysisStatus: null, consents: {},
     capturePart: 'hairline', selectionVersion: 0, previewFile: null, previewUrl: null, uploading: false,
     uploaded: new Set(), includeCrown: false, answers: {}, editingQuestion: null,
@@ -497,6 +497,7 @@
   }
 
   async function loadRecords({ restoreScroll = 0 } = {}) {
+    if (state.onboardingRequired) { location.assign('/signup?next=%2Frecords'); return; }
     stopTimers(); state.route = 'records';
     const token = captureView(); setPath('/records');
     app.innerHTML = view('diary diary-scroll', `${brand()}<div class="inline-status"><i class="spinner"></i>기록을 불러오고 있어요.</div>`);
@@ -581,13 +582,13 @@
   }
 
   async function endSession(path, message) {
-    state.authenticated = false; state.admin = false; state.analysisId = null; state.records = [];
+    state.authenticated = false; state.onboardingRequired = false; state.admin = false; state.analysisId = null; state.records = [];
     renderLanding();
     const token = captureView();
     try {
       await api(path, {method:path === '/auth/logout' ? 'POST' : 'DELETE'});
       if (!isCurrentView(token)) return;
-      state.authenticated = false; state.admin = false; state.analysisId = null; state.records = [];
+      state.authenticated = false; state.onboardingRequired = false; state.admin = false; state.analysisId = null; state.records = [];
       showToast(message); renderLanding();
     } catch (error) { if (isCurrentView(token)) showToast(error.message); }
   }
@@ -615,6 +616,7 @@
       const session = await api('/api/session');
       if (!isCurrentView(token)) return;
       state.config = config; state.authenticated = session.authenticated;
+      state.onboardingRequired = session.onboardingRequired === true || (session.authenticated === true && session.onboardingComplete === false);
       if (config.kakaoJavaScriptKey && window.Kakao && !window.Kakao.isInitialized()) window.Kakao.init(config.kakaoJavaScriptKey);
       if (state.authenticated) {
         const adminSession = await api('/api/admin/session').catch(() => null);
@@ -634,6 +636,7 @@
       history.replaceState({}, '', `${clean.pathname}${clean.search}${clean.hash}`);
     }
     if (route.name === 'result') loadResult(route.id);
+    else if (route.name === 'records' && state.onboardingRequired) location.assign('/signup?next=%2Frecords');
     else if (route.name === 'records') loadRecords();
     else renderLanding({replace: route.name !== 'landing'});
   }
@@ -645,6 +648,7 @@
       if (target === 'landing') renderLanding();
       if (target === 'consent') { if (state.route === 'landing') emitEvent('participation_clicked', null); state.consents = {}; state.pendingReusedAnswers = null; renderConsent(); }
       if (target === 'records') {
+        if (state.onboardingRequired) { location.assign('/signup?next=%2Frecords'); return; }
         state.recordsScroll = state.route === 'report' ? state.recordsScroll : 0;
         const pendingNote = state.noteSavePromise;
         stopTimers(); state.route = 'loading-records';

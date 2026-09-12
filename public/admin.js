@@ -139,7 +139,7 @@
     try{
       const session=await api('/api/admin/session'),access=adminState.setSession(session);
       root.setAttribute('aria-busy','false');
-      if(access==='guest'){connection.textContent='로그인 필요';root.innerHTML='<section class="gate-card"><span class="eyebrow">PRIVATE OPERATIONS</span><h1>관리자 로그인이 필요해요.</h1><p>운영 데이터는 권한 확인 전 렌더하지 않습니다.</p><a href="/auth/kakao?next=/admin">카카오로 로그인</a></section>';return;}
+      if(access==='guest'){connection.textContent='로그인 필요';root.innerHTML='<section class="gate-card"><span class="eyebrow">PRIVATE OPERATIONS</span><h1>관리자 로그인이 필요해요.</h1><p>운영 데이터는 권한 확인 전 렌더하지 않습니다.</p><a href="/auth/google?next=/admin"><img src="/assets/google-symbol.svg" alt="" aria-hidden="true" width="18" height="18" style="vertical-align:-3px;margin-right:6px">Google로 관리자 로그인</a></section>';return;}
       if(access==='forbidden'){connection.textContent='권한 없음';root.innerHTML='<section class="gate-card"><span class="eyebrow">ACCESS DENIED</span><h1>관리 권한이 없어요.</h1><p>현재 계정은 서비스 이용자이며 운영 데이터에 접근할 수 없습니다.</p><a href="/">서비스로 돌아가기</a></section>';return;}
       connection.textContent=session.demo?'데모 관리자':'관리자 확인됨';await navigate('overview');
     }catch(error){adminState.failSession();connection.textContent='확인 실패';root.setAttribute('aria-busy','false');root.innerHTML=`<section class="gate-card"><span class="eyebrow">SESSION ERROR</span><h1>권한 확인에 실패했어요.</h1><p>${e(core.errorMessage(error))}</p><button class="button" data-action="retry-session">권한 다시 확인</button></section>`;}

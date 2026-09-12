@@ -141,6 +141,15 @@ test('admin page wires authorization, selection timers, focusable rows, and pend
   assert.match(source,/querySelectorAll\('\[data-mutation\]'\).*disabled=pending/);
 });
 
+test('admin guest gate uses only the official local Google sign-in control', () => {
+  const source=fs.readFileSync(path.join(__dirname,'../../public/admin.js'),'utf8');
+  assert.match(source,/href="\/auth\/google\?next=\/admin"/);
+  assert.match(source,/src="\/assets\/google-symbol\.svg"/);
+  assert.match(source,/style="vertical-align:-3px;margin-right:6px"/);
+  assert.match(source,/>Google로 관리자 로그인<\/a>/);
+  assert.doesNotMatch(source,/href="\/auth\/kakao\?next=\/admin"/);
+});
+
 test('admin route serves the private shell without embedding operational data', async t => {
   const [{createApp},{loadConfig},{MemoryStore}]=await Promise.all([
     import('../../server/app.mjs'),import('../../server/config.mjs'),import('../../server/store.mjs'),

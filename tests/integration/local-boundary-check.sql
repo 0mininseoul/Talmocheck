@@ -1,9 +1,9 @@
 -- Verification body: run after BEGIN + local-only.sql in hair_sql_verify only.
 -- The invoking command appends ROLLBACK, so functions and fixtures never persist.
-insert into auth.users(id,instance_id,aud,role,email,encrypted_password,confirmed_at,created_at,updated_at)
+insert into auth.users(id,instance_id,aud,role,email,encrypted_password,created_at,updated_at)
 values
-('33333333-3333-4333-8333-333333333333','00000000-0000-0000-0000-000000000000','authenticated','authenticated','profile-fixture@example.test','',now(),now(),now()),
-('55555555-5555-4555-8555-555555555555','00000000-0000-0000-0000-000000000000','authenticated','authenticated','profile-blocked@example.test','',now(),now(),now());
+('33333333-3333-4333-8333-333333333333','00000000-0000-0000-0000-000000000000','authenticated','authenticated','profile-fixture@example.test','',now(),now()),
+('55555555-5555-4555-8555-555555555555','00000000-0000-0000-0000-000000000000','authenticated','authenticated','profile-blocked@example.test','',now(),now());
 set local role service_role;
 do $$
 declare
@@ -128,13 +128,14 @@ begin
   end if;
  end loop;
  foreach role_name in array array['anon','authenticated'] loop
-  foreach function_signature in array array['public.get_member_profile(uuid)','public.save_member_profile(uuid,jsonb,timestamp with time zone)','public.delete_member_profile(uuid)','public.admin_get_member_profile(uuid)','public.commit_member_profile_photo(text)','public.block_account(uuid)','public.runtime_due_profile_media_transfers()'] loop
+  foreach function_signature in array array['public.get_member_profile(uuid)','public.save_member_profile(uuid,jsonb,timestamp with time zone)','public.delete_member_profile(uuid)','public.admin_get_member_profile(uuid)','public.commit_member_profile_photo(text)','public.block_account(uuid)','public.runtime_due_profile_media_transfers()','public.create_analysis(uuid,jsonb,uuid)'] loop
    if has_function_privilege(role_name,function_signature,'EXECUTE') then raise exception 'Private profile RPC % exposed to %',function_signature,role_name;end if;
   end loop;
  end loop;
  if not has_table_privilege('service_role','public.member_profiles','SELECT') or
     not has_function_privilege('service_role','public.save_member_profile(uuid,jsonb,timestamp with time zone)','EXECUTE') or
-    not has_function_privilege('service_role','public.block_account(uuid)','EXECUTE') then
+    not has_function_privilege('service_role','public.block_account(uuid)','EXECUTE') or
+    not has_function_privilege('service_role','public.create_analysis(uuid,jsonb,uuid)','EXECUTE') then
   raise exception 'Service role profile access missing';
  end if;
  if exists(select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relname=any(array['member_profiles','member_profile_media','member_profile_media_transfers']) and not c.relrowsecurity) then raise exception 'Profile table missing RLS';end if;

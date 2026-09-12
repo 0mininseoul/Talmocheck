@@ -118,6 +118,21 @@ grant execute on function public.create_oauth_intent(text,text,text,text) to ser
 grant execute on function public.consume_oauth_intent(text,text) to service_role;
 grant execute on function public.prune_oauth_intents() to service_role;
 
+create function public.create_analysis(p_id uuid,p_document jsonb,p_user uuid) returns void
+language plpgsql security invoker set search_path='' as $$
+begin
+ if p_user is not null then
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_user::text,0));
+  if exists(select 1 from public.revoked_accounts where user_id=p_user) then raise exception 'account revoked';end if;
+ end if;
+ if jsonb_typeof(p_document)<>'object' or p_document->>'id' is distinct from p_id::text or p_document->>'revision' is distinct from '0' then raise exception 'invalid analysis document';end if;
+ if p_user is not null and (p_document->>'userId' is distinct from p_user::text or p_document->'guestHash' is distinct from 'null'::jsonb) then raise exception 'invalid analysis owner';end if;
+ if p_user is null and (p_document->>'userId' is not null or (p_document->>'guestHash' is not null and p_document->>'guestHash'!~'^[0-9a-f]{64}$')) then raise exception 'invalid analysis owner';end if;
+ insert into public.analyses(id,document,revision) values(p_id,p_document,0);
+end $$;
+revoke all on function public.create_analysis(uuid,jsonb,uuid) from public,anon,authenticated;
+grant execute on function public.create_analysis(uuid,jsonb,uuid) to service_role;
+
 create function public.get_member_profile(p_user uuid) returns jsonb
 language sql stable security invoker set search_path='' as $$
  select case when p.user_id is null then null else jsonb_build_object(

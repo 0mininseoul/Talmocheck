@@ -56,6 +56,23 @@ create table public.member_profile_media_transfers (
 create unique index member_profile_media_transfer_active_user_idx on public.member_profile_media_transfers(user_id);
 create index member_profile_media_transfer_cleanup_idx on public.member_profile_media_transfers(cleanup_requested,checked_at nulls first);
 
+-- Browser cookies carry only this high-entropy identifier. The service role
+-- atomically removes the row before any OAuth code exchange, so a copied or
+-- uncleared callback cookie cannot be replayed.
+create table public.oauth_intents (
+ id text primary key check(id~'^[A-Za-z0-9_-]{43}$'),
+ provider text not null check(provider in ('google','kakao')),
+ next_path text not null check(octet_length(next_path)<=2048 and (next_path='/' or next_path~'^/[^/]') and next_path!~E'[\\\\\r\n]'),
+ guest_hash text not null check(guest_hash~'^[0-9a-f]{64}$'),
+ created_at timestamptz not null default now(),
+ expires_at timestamptz not null default now()+interval '10 minutes',
+ check(expires_at>created_at and expires_at<=created_at+interval '10 minutes')
+);
+create index oauth_intents_expires_idx on public.oauth_intents(expires_at);
+alter table public.oauth_intents enable row level security;
+revoke all on public.oauth_intents from public,anon,authenticated;
+grant all on public.oauth_intents to service_role;
+
 do $$ declare table_name text;begin
  foreach table_name in array array['member_profiles','member_profile_media','member_profile_media_transfers'] loop
   execute format('alter table public.%I enable row level security',table_name);
@@ -65,6 +82,41 @@ do $$ declare table_name text;begin
 end $$;
 
 update storage.buckets set public=false where id='analysis-private';
+
+create function public.create_oauth_intent(p_id text,p_provider text,p_next text,p_guest_hash text) returns jsonb
+language plpgsql security invoker set search_path='' as $$
+declare created public.oauth_intents;
+begin
+ delete from public.oauth_intents where expires_at<=now();
+ insert into public.oauth_intents(id,provider,next_path,guest_hash,expires_at)
+ values(p_id,p_provider,p_next,p_guest_hash,now()+interval '10 minutes') returning * into created;
+ return jsonb_build_object('id',created.id,'provider',created.provider,'next',created.next_path,'guestHash',created.guest_hash,'createdAt',created.created_at,'expiresAt',created.expires_at);
+end $$;
+
+create function public.consume_oauth_intent(p_id text,p_guest_hash text) returns jsonb
+language plpgsql security invoker set search_path='' as $$
+declare consumed public.oauth_intents;
+begin
+ delete from public.oauth_intents where id=p_id and guest_hash=p_guest_hash returning * into consumed;
+ if not found or consumed.expires_at<=now() then return null;end if;
+ return jsonb_build_object('id',consumed.id,'provider',consumed.provider,'next',consumed.next_path,'guestHash',consumed.guest_hash,'createdAt',consumed.created_at,'expiresAt',consumed.expires_at);
+end $$;
+
+create function public.prune_oauth_intents() returns bigint
+language plpgsql security invoker set search_path='' as $$
+declare removed bigint;
+begin
+ delete from public.oauth_intents where expires_at<=now();
+ get diagnostics removed=row_count;
+ return removed;
+end $$;
+
+revoke all on function public.create_oauth_intent(text,text,text,text) from public,anon,authenticated;
+revoke all on function public.consume_oauth_intent(text,text) from public,anon,authenticated;
+revoke all on function public.prune_oauth_intents() from public,anon,authenticated;
+grant execute on function public.create_oauth_intent(text,text,text,text) to service_role;
+grant execute on function public.consume_oauth_intent(text,text) to service_role;
+grant execute on function public.prune_oauth_intents() to service_role;
 
 create function public.get_member_profile(p_user uuid) returns jsonb
 language sql stable security invoker set search_path='' as $$

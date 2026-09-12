@@ -9,6 +9,10 @@ export function isAdmin(identity,config){
   const userId=identity.userId.toLowerCase();
   const uuidAllowed=(config.env.ADMIN_USER_IDS||'').split(',').map(s=>s.trim().toLowerCase()).filter(isUuid).includes(userId);
   if(uuidAllowed)return true;
+  return isGoogleOAuthAdmin(identity,config);
+}
+export function isGoogleOAuthAdmin(identity,config){
+  if(!isUuid(identity?.userId)||config.demo)return false;
   const email=typeof identity.email==='string'?identity.email.trim().toLowerCase():'';
   const emailAllowed=config.adminGoogleEmails instanceof Set&&config.adminGoogleEmails.has(email);
   return identity.emailVerified===true&&Array.isArray(identity.providers)&&identity.providers.includes('google')&&emailAllowed;

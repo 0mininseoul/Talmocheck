@@ -36,7 +36,7 @@ test('demo OAuth creates an incomplete session and onboarding completes it once'
   const response=await c(`/auth/kakao?next=${encodeURIComponent(`/result/${id}?from=teaser`)}`);
   assert.equal(response.status,302);
   assert.equal(response.headers.get('location'),`/signup?next=${encodeURIComponent(`/result/${id}?from=teaser`)}`);
-  assert.match(response.headers.getSetCookie().join('\n'),/hair_auth_next=;[^\n]*Max-Age=0/);
+  assert.match(response.headers.getSetCookie().join('\n'),/hair_auth_intent=;[^\n]*Max-Age=0/);
   assert.deepEqual(await (await c('/api/session')).json(),{authenticated:true,onboardingComplete:false,admin:false});
   await onboard(c,`/result/${id}?from=teaser`);
   assert.deepEqual(await (await c('/api/session')).json(),{authenticated:true,onboardingComplete:true,admin:false,loginCompleted:true});
@@ -64,7 +64,7 @@ test('OAuth callback redirects a provider cancellation without exposing provider
   assert.equal(response.status,302);
   assert.equal(response.headers.get('location'),'/result/123?from=teaser&auth=cancelled');
   assert.doesNotMatch(response.headers.get('location'),/provider|secret|access_denied/);
-  assert.match(response.headers.getSetCookie().join('\n'),/hair_auth_next=;[^\n]*Max-Age=0/);
+  assert.match(response.headers.getSetCookie().join('\n'),/hair_auth_intent=;[^\n]*Max-Age=0/);
   assert.doesNotMatch(response.headers.getSetCookie().join('\n'),/hair_guest=;/);
 });
 
@@ -81,7 +81,7 @@ test('OAuth callback redirects exchange failure with a fixed public result',asyn
   assert.equal(response.status,302);
   assert.equal(response.headers.get('location'),'/result/123?auth=failed');
   assert.doesNotMatch(response.headers.get('location'),/provider|secret|valid-code/);
-  assert.match(response.headers.getSetCookie().join('\n'),/hair_auth_next=;[^\n]*Max-Age=0/);
+  assert.match(response.headers.getSetCookie().join('\n'),/hair_auth_intent=;[^\n]*Max-Age=0/);
 });
 
 test('OAuth callback verifies Kakao but defers the guest claim until onboarding',async t=>{
@@ -99,12 +99,12 @@ test('OAuth callback verifies Kakao but defers the guest claim until onboarding'
   assert.equal(response.status,302);
   assert.equal(response.headers.get('location'),'/signup?next=%2Fresult%2F123');
   assert.equal(claimed,null);
-  assert.match(response.headers.getSetCookie().join('\n'),/hair_auth_next=;[^\n]*Max-Age=0/);
+  assert.match(response.headers.getSetCookie().join('\n'),/hair_auth_intent=;[^\n]*Max-Age=0/);
   assert.doesNotMatch(response.headers.getSetCookie().join('\n'),/hair_auth_completed=1/);
 });
 
 function rememberStoreClaim(store){return store.claimGuest.bind(store);}
-function intentCookies(response){return response.headers.getSetCookie().filter(value=>/^hair_auth_(?:provider|next)=/.test(value)).map(value=>value.split(';')[0]).join('; ');}
+function intentCookies(response){return response.headers.getSetCookie().filter(value=>/^hair_auth_intent=/.test(value)).map(value=>value.split(';')[0]).join('; ');}
 
 test('share_attempted is accepted as a server event',async t=>{
   const s=await setup(t),c=s.client(),id=await create(c);

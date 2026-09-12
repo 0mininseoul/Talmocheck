@@ -65,8 +65,10 @@
 
         <section class="consents" aria-labelledby="consent-title">
           <div class="consent-heading"><h2 id="consent-title">필수 동의</h2><span>모두 필수</span></div>
-          <label class="consent-check"><input id="terms-accepted" name="termsAccepted" type="checkbox" required><span><a href="/terms" target="_blank" rel="noopener">이용약관</a>에 동의합니다.</span></label>
-          <label class="consent-check"><input id="privacy-accepted" name="privacyAccepted" type="checkbox" required><span><a href="/privacy" target="_blank" rel="noopener">개인정보 수집·이용</a>에 동의합니다.</span></label>
+          <label class="consent-check"><input id="terms-accepted" name="termsAccepted" type="checkbox" required aria-describedby="terms-error"><span><a href="/terms" target="_blank" rel="noopener">이용약관</a>에 동의합니다.</span></label>
+          <p class="field-error consent-error" id="terms-error" aria-live="polite"></p>
+          <label class="consent-check"><input id="privacy-accepted" name="privacyAccepted" type="checkbox" required aria-describedby="privacy-error"><span><a href="/privacy" target="_blank" rel="noopener">개인정보 수집·이용</a>에 동의합니다.</span></label>
+          <p class="field-error consent-error" id="privacy-error" aria-live="polite"></p>
         </section>
 
         <div class="form-actions">

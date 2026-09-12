@@ -34,6 +34,100 @@ test('signup semantics include choices, policies, actions, and bounded mobile in
   assert.doesNotMatch(script, /\.dataset\s*=|createObjectURL|revokeObjectURL|\/api\/profile\/photo|FormData/);
 });
 
+test('signup fields expose inline error relationships and mobile policy links are independent 44px targets', () => {
+  const html = fs.readFileSync(publicFile('signup.html'), 'utf8');
+  const css = fs.readFileSync(publicFile('signup.css'), 'utf8');
+  const script = fs.readFileSync(publicFile('signup.js'), 'utf8');
+  for (const [control, error] of [
+    ['name', 'name-error'],
+    ['gender-group', 'gender-error'],
+    ['birthyear', 'birthyear-error'],
+    ['phone-number', 'phone-error'],
+    ['terms-accepted', 'terms-error'],
+    ['privacy-accepted', 'privacy-error'],
+  ]) {
+    assert.match(html, new RegExp(`id="${control}"[^>]+aria-describedby="[^"]*${error}[^"]*"`), control);
+    assert.match(html, new RegExp(`id="${error}"[^>]+aria-live="polite"`), error);
+  }
+  assert.match(script, /addEventListener\('focusout'/);
+  assert.match(script, /setAttribute\('aria-invalid',\s*'true'\)/);
+  assert.match(script, /removeAttribute\('aria-invalid'\)/);
+  assert.match(css, /\.consent-check a\{[^}]*display:inline-flex[^}]*min-(?:width|height):44px[^}]*min-(?:width|height):44px/);
+});
+
+test('touched validation renders one interacted field and clears it after valid input', () => {
+  const signup = require('../../public/signup.js');
+  const values = {
+    name:'x',gender:'',birthyear:'2020',phoneNumber:'123',termsAccepted:false,privacyAccepted:false,
+  };
+  const rendered = [];
+  const automatic = {nickname:'민수',email:'member@example.com',photoReady:true};
+  const touched = signup.createTouchedValidation({
+    read:() => ({...values}),
+    validateCurrent:current => signup.validate(current, {automatic,currentYear:2026}),
+    showErrors:(errors, fields) => rendered.push({errors,fields:[...fields]}),
+  });
+
+  assert.deepEqual(touched.snapshot(), []);
+  assert.deepEqual(rendered, []);
+  for (const [field, validValue, message] of [
+    ['name', '박민수', '이름을 2~50자로 입력해주세요.'],
+    ['gender', 'male', '성별을 선택해주세요.'],
+    ['birthyear', '1995', '만 19세 이상의 출생연도를 입력해주세요.'],
+    ['phoneNumber', '01012345678', '한국 휴대전화 번호를 확인해주세요.'],
+    ['termsAccepted', true, '이용약관 동의가 필요해요.'],
+    ['privacyAccepted', true, '개인정보 수집·이용 동의가 필요해요.'],
+  ]) {
+    touched.blur(field);
+    assert.deepEqual(rendered.at(-1).fields, [field]);
+    assert.equal(rendered.at(-1).errors[field], message);
+    values[field] = validValue;
+    touched.change(field);
+    assert.equal(rendered.at(-1).errors[field], undefined);
+  }
+  const renderedCount = rendered.length;
+  touched.change('privacyAccepted');
+  assert.equal(rendered.length, renderedCount + 1);
+  touched.change('unknown');
+  assert.equal(rendered.length, renderedCount + 1);
+});
+
+test('DOM error view updates aria-invalid for all editable and policy controls', () => {
+  const signup = require('../../public/signup.js');
+  const node = () => ({textContent:'',attributes:{},setAttribute(name,value){this.attributes[name]=value;},removeAttribute(name){delete this.attributes[name];}});
+  const errors = Object.fromEntries(['name-error','gender-error','birthyear-error','phone-error','terms-error','privacy-error'].map(id => [id,node()]));
+  const controls = {
+    name:node(),birthyear:node(),phoneNumber:node(),termsAccepted:node(),privacyAccepted:node(),
+  };
+  const genders = [node(),node()];
+  const genderGroup = node();
+  const form = {
+    elements:controls,
+    querySelectorAll(selector){return selector === 'input[name="gender"]' ? genders : [];},
+  };
+  const document = {
+    getElementById(id){return id === 'signup-form' ? form : id === 'gender-group' ? genderGroup : errors[id] || node();},
+    querySelector(selector){return selector === '.automatic-card' ? node() : node();},
+  };
+  const view = signup.createDomView(document);
+  const messages = {name:'이름 오류',gender:'성별 오류',birthyear:'출생연도 오류',phoneNumber:'전화번호 오류',termsAccepted:'약관 오류',privacyAccepted:'개인정보 오류'};
+  const fields = new Set(Object.keys(messages));
+  view.showErrors(messages, fields);
+  assert.equal(errors['name-error'].textContent, '이름 오류');
+  assert.equal(controls.name.attributes['aria-invalid'], 'true');
+  assert.equal(genderGroup.attributes['aria-invalid'], 'true');
+  assert.equal(genders.every(control => control.attributes['aria-invalid'] === 'true'), true);
+  for (const field of ['birthyear','phoneNumber','termsAccepted','privacyAccepted']) assert.equal(controls[field].attributes['aria-invalid'], 'true', field);
+  assert.equal(errors['privacy-error'].textContent, '개인정보 오류');
+
+  view.showErrors({}, fields);
+  assert.equal(errors['name-error'].textContent, '');
+  assert.equal(controls.name.attributes['aria-invalid'], undefined);
+  assert.equal(genders.every(control => control.attributes['aria-invalid'] === undefined), true);
+  assert.equal(genderGroup.attributes['aria-invalid'], undefined);
+  for (const field of ['birthyear','phoneNumber','termsAccepted','privacyAccepted']) assert.equal(controls[field].attributes['aria-invalid'], undefined, field);
+});
+
 test('validation combines in-memory Kakao identity with four normalized editable fields', () => {
   const signup = require('../../public/signup.js');
   const values = {name:'  박민수 ',gender:'MALE',birthyear:' 1995 ',phoneNumber:'010-1234-5678',termsAccepted:true,privacyAccepted:true};

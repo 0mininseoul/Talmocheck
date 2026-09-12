@@ -72,6 +72,28 @@
     return validate(values, options).valid;
   }
 
+  function createTouchedValidation({read, validateCurrent, showErrors}) {
+    const touched = new Set();
+
+    function render(field) {
+      if (!field || !touched.has(field)) return;
+      const checked = validateCurrent(read());
+      showErrors(checked.errors, new Set([field]));
+    }
+
+    function blur(field) {
+      if (!field) return;
+      touched.add(field);
+      render(field);
+    }
+
+    function change(field) {
+      render(field);
+    }
+
+    return Object.freeze({blur,change,snapshot:() => [...touched]});
+  }
+
   function safeLocalNext(value) {
     if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\r\n]/.test(value)) return '/';
     try {
@@ -219,7 +241,20 @@
     const status = document.getElementById('form-status');
     const automaticCard = document.querySelector('.automatic-card');
     const automaticStatus = document.getElementById('automatic-status');
-    const errorIds = {name:'name-error',gender:'gender-error',birthyear:'birthyear-error',phoneNumber:'phone-error'};
+    const errorIds = {
+      name:'name-error',
+      gender:'gender-error',
+      birthyear:'birthyear-error',
+      phoneNumber:'phone-error',
+      termsAccepted:'terms-error',
+      privacyAccepted:'privacy-error',
+    };
+
+    function controlsFor(field) {
+      if (field === 'gender') return [document.getElementById('gender-group'), ...form.querySelectorAll('input[name="gender"]')];
+      return form.elements[field] ? [form.elements[field]] : [];
+    }
+
     return {
       populate(draft) {
         for (const key of EDITABLE_FIELDS) {
@@ -238,8 +273,17 @@
         status.textContent = message;
         status.setAttribute('data-error', isError ? 'true' : 'false');
       },
-      showErrors(errors) {
-        for (const [key,id] of Object.entries(errorIds)) document.getElementById(id).textContent = errors[key] || '';
+      showErrors(errors, fields = new Set(Object.keys(errorIds))) {
+        for (const key of fields) {
+          const id = errorIds[key];
+          if (!id) continue;
+          const message = errors[key] || '';
+          document.getElementById(id).textContent = message;
+          for (const control of controlsFor(key)) {
+            if (message) control.setAttribute('aria-invalid', 'true');
+            else control.removeAttribute('aria-invalid');
+          }
+        }
       },
       setBusy(busy) {
         form.setAttribute('aria-busy', String(busy));
@@ -274,13 +318,22 @@
     if (!form) return null;
     const view = createDomView(document);
     const controller = createController({request:browserRequest,view,navigate:path=>window.location.assign(path)});
+    const touched = createTouchedValidation({
+      read:() => valuesFrom(form),
+      validateCurrent:values => validate(values, {automatic:controller.snapshot().automatic}),
+      showErrors:(errors, fields) => view.showErrors(errors, fields),
+    });
+    const errorIdsForEvents = {name:true,gender:true,birthyear:true,phoneNumber:true,termsAccepted:true,privacyAccepted:true};
+    const fieldFrom = target => target?.name && Object.hasOwn(errorIdsForEvents, target.name) ? target.name : null;
     const update = () => {
       const automatic = controller.snapshot().automatic;
       const valid = canSubmit(valuesFrom(form), {automatic});
       document.getElementById('signup-submit').disabled = controller.snapshot().busy || !valid;
     };
-    form.addEventListener('input', update);
-    form.addEventListener('change', update);
+    const handleEdit = event => {touched.change(fieldFrom(event.target));update();};
+    form.addEventListener('input', handleEdit);
+    form.addEventListener('change', handleEdit);
+    form.addEventListener('focusout', event => touched.blur(fieldFrom(event.target)));
     form.addEventListener('submit', async event => {event.preventDefault();await controller.submit(valuesFrom(form));update();});
     const dialog = document.getElementById('withdraw-dialog');
     document.querySelector('[data-action="withdraw"]').addEventListener('click', () => {
@@ -295,5 +348,5 @@
     return controller;
   }
 
-  return Object.freeze({validate,canSubmit,safeLocalNext,createController,mount});
+  return Object.freeze({validate,canSubmit,safeLocalNext,createTouchedValidation,createController,createDomView,mount});
 });

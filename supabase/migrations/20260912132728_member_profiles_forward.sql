@@ -4,7 +4,11 @@ create table public.member_profiles (
  user_id uuid primary key references auth.users(id) on delete cascade,
  document jsonb not null check(
   jsonb_typeof(document)='object' and
-  document-array['nickname','email','name','gender','birthyear','phoneNumber','profileImageSource','termsAccepted','privacyAccepted']='{}'::jsonb and
+  document-array['nickname','email','name','gender','birthyear','phoneNumber','profileImageSource','termsAccepted','privacyAccepted','termsVersion','privacyVersion']='{}'::jsonb and
+  (completed_at is null or (
+   document->>'termsAccepted'='true' and document->>'privacyAccepted'='true' and
+   document->>'termsVersion'~'^\d{4}-\d{2}-\d{2}$' and document->>'privacyVersion'~'^\d{4}-\d{2}-\d{2}$'
+  )) and
   octet_length(document::text)<=4096
  ),
  completed_at timestamptz,
@@ -88,7 +92,11 @@ begin
  insert into public.member_profiles(user_id,document,completed_at)
  values(p_user,p_document,p_completed_at)
  on conflict(user_id) do update set
-  document=excluded.document,
+  document=case when public.member_profiles.completed_at is not null then
+   excluded.document||jsonb_build_object(
+    'termsVersion',public.member_profiles.document->>'termsVersion',
+    'privacyVersion',public.member_profiles.document->>'privacyVersion'
+   ) else excluded.document end,
   completed_at=coalesce(public.member_profiles.completed_at,excluded.completed_at),
   updated_at=now();
  return public.get_member_profile(p_user);

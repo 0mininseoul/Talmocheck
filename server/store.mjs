@@ -4,8 +4,10 @@ import sharp from 'sharp';
 import {AppError} from './domain.mjs';
 export const DAY=86400000,clone=value=>structuredClone(value);
 const missing=()=>new AppError('NOT_FOUND','결과를 찾을 수 없거나 보관기간이 끝났어요.',404);
-const PROFILE_KEYS=['nickname','email','name','gender','birthyear','phoneNumber','profileImageSource','termsAccepted','privacyAccepted'];
-const PROFILE_TEXT_LIMITS={nickname:20,email:254,name:50,gender:6,birthyear:4,phoneNumber:16,profileImageSource:10};
+const PROFILE_FIELDS=['nickname','email','name','gender','birthyear','phoneNumber','profileImageSource','termsAccepted','privacyAccepted'];
+const POLICY_FIELDS=['termsVersion','privacyVersion'];
+const PROFILE_KEYS=[...PROFILE_FIELDS,...POLICY_FIELDS];
+const PROFILE_TEXT_LIMITS={nickname:20,email:254,name:50,gender:6,birthyear:4,phoneNumber:16,profileImageSource:10,termsVersion:10,privacyVersion:10};
 const profileUser=value=>{if(typeof value!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value))throw new AppError('INVALID_PROFILE','회원 정보를 확인해주세요.');return value.toLowerCase();};
 function profileDocument(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw new AppError('INVALID_PROFILE','회원 정보를 확인해주세요.');
@@ -14,7 +16,7 @@ function profileDocument(value){
   const item=value[key];
   if(key.endsWith('Accepted')){if(typeof item!=='boolean')throw new AppError('INVALID_PROFILE','회원 정보를 확인해주세요.');document[key]=item;continue;}
   if(typeof item!=='string')throw new AppError('INVALID_PROFILE','회원 정보를 확인해주세요.');
-  const text=item.normalize('NFC').trim();if(!text||[...text].length>PROFILE_TEXT_LIMITS[key]||/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}<>]/u.test(text))throw new AppError('INVALID_PROFILE','회원 정보를 확인해주세요.');document[key]=text;
+  const text=item.normalize('NFC').trim();if(!text||[...text].length>PROFILE_TEXT_LIMITS[key]||/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}<>]/u.test(text)||POLICY_FIELDS.includes(key)&&!/^\d{4}-\d{2}-\d{2}$/.test(text))throw new AppError('INVALID_PROFILE','회원 정보를 확인해주세요.');document[key]=text;
  }
  return document;
 }
@@ -53,7 +55,7 @@ export class MemoryStore {
   async getShare(token) {const s=this.shares.get(token);if(!s||Date.parse(s.expiresAt)<=this.clock())return null;const a=this.analyses.get(s.analysisId);return a&&!a.deletedAt&&Date.parse(a.expiresAt)>this.clock()?clone(s):null;}
   async event(event) { this.events.add(event.eventId); }
   async getProfile(userId){const id=profileUser(userId),row=this.profiles.get(id);if(!row)return null;return clone({...row,photo:this.profileMedia.get(id)||null});}
-  async saveProfile(userId,value){const id=profileUser(userId),document=profileDocument(value),at=new Date(this.clock()).toISOString(),old=this.profiles.get(id);const row={document,completedAt:old?.completedAt||(completeProfile(document)?at:null),createdAt:old?.createdAt||at,updatedAt:at};this.profiles.set(id,clone(row));return this.getProfile(id);}
+  async saveProfile(userId,value){const id=profileUser(userId),document=profileDocument(value),at=new Date(this.clock()).toISOString(),old=this.profiles.get(id);if(old?.completedAt)for(const key of POLICY_FIELDS)document[key]=old.document[key];const row={document,completedAt:old?.completedAt||(completeProfile(document)?at:null),createdAt:old?.createdAt||at,updatedAt:at};this.profiles.set(id,clone(row));return this.getProfile(id);}
   async commitProfilePhoto(path,bytes){this.profileObjects.set(path,{bytes:Buffer.from(bytes),createdAt:this.clock()});}
   async replaceProfilePhoto(userId,value){
    const id=profileUser(userId),path=profilePath(id),image=await normalizeProfilePhoto(value),stage=`profiles/${id}/staging/${randomUUID()}.webp`,previousObject=this.profileObjects.get(path),previousMedia=this.profileMedia.get(id),at=new Date(this.clock()).toISOString();

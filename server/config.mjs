@@ -1,6 +1,7 @@
 import {AppError} from './domain.mjs';
 import {isVercel,assertProductionRuntime,canonicalEnvironment} from './runtime-policy.mjs';
 import {workloadIdentity} from './vertex-auth.mjs';
+import {KAKAO_SCOPES} from './onboarding.mjs';
 const emailPattern=/^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 export const normalizeExactEmail=value=>{if(typeof value!=='string')return null;const email=value.trim().toLowerCase(),local=email.split('@')[0];return email.length<=254&&local.length<=64&&emailPattern.test(email)?email:null;};
 export function loadConfig(env=process.env) {
@@ -16,9 +17,11 @@ export function loadConfig(env=process.env) {
   if(env.ADMIN_USER_IDS&&(env.ADMIN_USER_IDS.split(',').some(v=>!/^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(v.trim()))))throw new Error('ADMIN_USER_IDS must contain comma-separated UUIDs.');
   const adminGoogleEmails=env.ADMIN_GOOGLE_EMAILS?env.ADMIN_GOOGLE_EMAILS.split(',').map(normalizeExactEmail):[];
   if(adminGoogleEmails.some(email=>!email))throw new Error('ADMIN_GOOGLE_EMAILS must contain comma-separated email addresses.');
+  const kakaoOauthScopes=env.KAKAO_OAUTH_SCOPES?env.KAKAO_OAUTH_SCOPES.split(',').map(scope=>scope.trim()):[];
+  if(kakaoOauthScopes.some(scope=>!KAKAO_SCOPES.includes(scope))||new Set(kakaoOauthScopes).size!==kakaoOauthScopes.length)throw new Error('KAKAO_OAUTH_SCOPES must contain a unique comma-separated subset of approved Kakao scopes.');
   const appUrl=env.APP_URL||'http://localhost:3000';
   if(!['http:','https:'].includes(new URL(appUrl).protocol)) throw new Error('APP_URL must be an HTTP(S) URL.');
   if(env.NODE_ENV==='production' && new URL(appUrl).protocol!=='https:') throw new Error('Production APP_URL must use HTTPS.');
-  return {demo,appUrl,port:positive('PORT',3000),dailyLimit:positive('DAILY_ANALYSIS_LIMIT',3),maxJobs:positive('MAX_DAILY_AI_JOBS',100),ipLimit:positive('DAILY_IP_ANALYSIS_LIMIT',12),ipSecret:env.IP_HASH_SECRET||'local-demo-only',vertexModel:env.VERTEX_MODEL||'gemini-3.5-flash',kakaoJavaScriptKey:env.KAKAO_JAVASCRIPT_KEY||'',adminGoogleEmails:new Set(adminGoogleEmails),env};
+  return {demo,appUrl,port:positive('PORT',3000),dailyLimit:positive('DAILY_ANALYSIS_LIMIT',3),maxJobs:positive('MAX_DAILY_AI_JOBS',100),ipLimit:positive('DAILY_IP_ANALYSIS_LIMIT',12),ipSecret:env.IP_HASH_SECRET||'local-demo-only',vertexModel:env.VERTEX_MODEL||'gemini-3.5-flash',kakaoJavaScriptKey:env.KAKAO_JAVASCRIPT_KEY||'',kakaoOauthScopes,adminGoogleEmails:new Set(adminGoogleEmails),env};
 }
 export function safeNext(value) { if(typeof value!=='string'||!value.startsWith('/')||value.startsWith('//')||/[\\\r\n]/.test(value)) return '/'; try { const parsed=new URL(value,'https://local.invalid'); return parsed.origin==='https://local.invalid'?parsed.pathname+parsed.search+parsed.hash:'/'; } catch { return '/'; } }

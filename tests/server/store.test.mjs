@@ -6,7 +6,7 @@ test('abandoned character never requeues a paid call, expiry blocks and deletes 
 
 const member='11111111-1111-4111-8111-111111111111';
 const otherMember='22222222-2222-4222-8222-222222222222';
-const completedProfile={nickname:'모발왕',email:'member@example.com',name:'홍길동',gender:'male',birthyear:'1990',phoneNumber:'+821012345678',profileImageSource:'kakao',termsAccepted:true,privacyAccepted:true};
+const completedProfile={nickname:'모발왕',email:'member@example.com',name:'홍길동',gender:'male',birthyear:'1990',phoneNumber:'+821012345678',profileImageSource:'kakao',termsAccepted:true,privacyAccepted:true,termsVersion:'2026-09-12',privacyVersion:'2026-09-12'};
 
 test('member profiles create, read and update as isolated copies with a first-completion timestamp',async()=>{
  let now=Date.parse('2026-09-12T05:00:00.000Z');const store=new MemoryStore({clock:()=>now});

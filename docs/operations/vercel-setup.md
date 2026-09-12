@@ -17,7 +17,7 @@
 
 환경변수 도구는 production 대상에 필요한 서버 값만 명시적으로 업로드한다. 비밀값은 stdin으로 전달하고 로그에는 이름만 남긴다. 사진·사용자 데이터가 담기는 Supabase는 별도 지정 계정의 `eupycijlcomdqtnahezl` 프로젝트를 그대로 사용한다.
 
-Vercel에는 Supabase 관리 PAT, DB 비밀번호, 개인 ADC, Kakao REST API 키와 Client Secret을 올리지 않는다. Kakao 로그인용 값은 지정 Supabase Auth provider에 저장한다. 브라우저 공유에 필요한 JavaScript 키만 공개 설정 API가 전달한다. `APP_URL=https://talmocheck.vercel.app`으로 설정하고 로컬 앱 URL은 localhost로 구분한다. 관리자는 `ADMIN_GOOGLE_EMAILS=tnsb5373@gmail.com`으로 지정하고 production의 `ADMIN_USER_IDS`는 비워 검증된 Google 공급자와 정확한 이메일 조건만 사용한다.
+Vercel에는 Supabase 관리 PAT, DB 비밀번호, 개인 ADC, Kakao REST API 키와 Client Secret을 올리지 않는다. Kakao 로그인용 값은 지정 Supabase Auth provider에 저장한다. 브라우저 공유에 필요한 JavaScript 키만 공개 설정 API가 전달한다. 회원 탈퇴용 `KAKAO_ADMIN_KEY`는 `scripts/vercel-env.mjs`가 production의 서버 전용 secret으로만 저장하며 공개 설정 API로 내보내지 않는다. `APP_URL=https://talmocheck.vercel.app`으로 설정하고 로컬 앱 URL은 localhost로 구분한다. 관리자는 `ADMIN_GOOGLE_EMAILS=tnsb5373@gmail.com`으로 지정하고 production의 `ADMIN_USER_IDS`는 비워 검증된 Google 공급자와 정확한 이메일 조건만 사용한다.
 
 현재 `SERVICE_ENVIRONMENT=integration`은 측정 이벤트 분류용이다. 인증 우회나 테스트 데이터 격리 수단으로 사용하지 않는다. `DEMO_MODE=false`, `DEMO_ADMIN_ENABLED=false`를 유지한다.
 

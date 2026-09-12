@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createVercelBoundary,VERCEL_TARGET} from '../../scripts/vercel-account.mjs';
 
 test('repository boundary exposes the canonical talmocheck origin',()=>{
  assert.equal(VERCEL_TARGET.origin,'https://talmocheck.vercel.app');
  assert.doesNotMatch(VERCEL_TARGET.origin,/hair-loss-diagnostic\.vercel\.app/);
+});
+
+test('production environment sync includes the server-only Kakao unlink key',()=>{
+ const source=readFileSync(new URL('../../scripts/vercel-env.mjs',import.meta.url),'utf8');
+ assert.match(source,/const keys=\[[^\n]*'KAKAO_ADMIN_KEY'/);
+ assert.doesNotMatch(source,/excluded:\[[^\n]*'KAKAO_ADMIN_KEY'/);
 });
 
 function fixture(overrides={}){

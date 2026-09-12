@@ -15,6 +15,8 @@ export const KAKAO_SCOPES=Object.freeze([
 const invalid=()=>new AppError('INVALID_ONBOARDING','회원 정보를 확인해주세요.');
 const consent=()=>new AppError('CONSENT_REQUIRED','이용약관과 개인정보 수집·이용 동의를 확인해주세요.');
 const supportedProviders=new Set(['google','kakao']);
+const kakaoProviderIdPattern=/^[1-9][0-9]{0,18}$/;
+const validKakaoProviderId=value=>typeof value==='string'&&kakaoProviderIdPattern.test(value)&&BigInt(value)<=9223372036854775807n;
 
 function boundedText(value,min,max){
   if(typeof value!=='string')return null;
@@ -80,4 +82,37 @@ export function verifiedIdentity(user){
     emailVerified:!!email&&strictIsoTimestamp(user?.email_confirmed_at),
     providers,
   };
+}
+
+export function verifiedKakaoProviderId(user){
+  if(!Array.isArray(user?.identities))return null;
+  const identities=user.identities.filter(identity=>identity?.provider==='kakao');
+  if(identities.length!==1)return null;
+  const identity=identities[0],data=identity.identity_data;
+  if(data!==undefined&&(!data||typeof data!=='object'||Array.isArray(data)))return null;
+  const values=[identity.id,data?.sub,data?.provider_id].filter(value=>value!==undefined&&value!==null);
+  if(!values.length||values.some(value=>!validKakaoProviderId(value)))return null;
+  return new Set(values).size===1?values[0]:null;
+}
+
+const unlinkError=()=>new AppError('ACCOUNT_UNLINK_PENDING','카카오 연결 해제를 완료하지 못했어요. 잠시 뒤 다시 시도해주세요.',503);
+export async function unlinkKakaoAccount({adminKey,providerId,fetchImpl=fetch}){
+  if(typeof adminKey!=='string'||!/^[0-9a-f]{32}$/i.test(adminKey)||!validKakaoProviderId(providerId))throw unlinkError();
+  let response;
+  try {
+    response=await fetchImpl('https://kapi.kakao.com/v1/user/unlink',{
+      method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
+      headers:{Authorization:`KakaoAK ${adminKey}`,'Content-Type':'application/x-www-form-urlencoded;charset=utf-8'},
+      body:new URLSearchParams({target_id_type:'user_id',target_id:providerId}),
+    });
+  } catch { throw unlinkError(); }
+  let body;
+  try{body=await response.text();}catch{throw unlinkError();}
+  if(body.length>256)throw unlinkError();
+  if(!response?.ok){
+    try{if(response.status===400&&JSON.parse(body)?.code===-101)return;}catch{}
+    throw unlinkError();
+  }
+  const match=/^\s*\{\s*"id"\s*:\s*(?:"([0-9]+)"|([0-9]+))\s*\}\s*$/.exec(body);
+  if((match?.[1]||match?.[2])!==providerId)throw unlinkError();
 }

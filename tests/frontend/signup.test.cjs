@@ -33,9 +33,10 @@ test('privacy notice documents required Kakao and signup profile fields without 
     '관리자 식별자·조치·대상 식별자·결과',
     '30일 보관',
     'Supabase Auth 인증 계정',
-    '카카오가 보관하는 계정·동의 기록',
+    '카카오 연결 해제를 요청합니다.',
+    '연결 해제에 실패하면 서비스 탈퇴를 완료했다고 응답하지 않으며',
+    '카카오 계정 자체를 삭제하지 않습니다.',
   ]) has(requirement);
-  assert.ok(!privacy.includes('제공자에게 남은 연결도 정리'), 'must not promise Kakao unlinking');
   for (const unimplemented of ['서비스 내 이름과 기록 표시', '기록의 계정 식별 표시', '대상에 맞는 분석 카피', '입력 나이 일관성 확인', '중복 계정 처리']) {
     assert.ok(!privacy.includes(unimplemented), `unimplemented purpose: ${unimplemented}`);
   }
@@ -65,6 +66,12 @@ test('product and operations documents use the same seven-field Kakao acquisitio
     assert.match(document, /유효한 값을 제공하면 미리 채우|유효한 카카오 값으로 미리 채우/, name);
     assert.match(document, /누락[^.\n]*직접[^.\n]*수정|누락[^.\n]*완성·수정/, name);
   }
+  const prd=fs.readFileSync(repositoryFile('docs/PRD.md'),'utf8').normalize('NFC');
+  const setup=fs.readFileSync(repositoryFile('docs/operations/service-setup.md'),'utf8').normalize('NFC');
+  const terms=fs.readFileSync(repositoryFile('public/terms.html'),'utf8').normalize('NFC');
+  assert.match(prd,/KAKAO_ADMIN_KEY/);assert.match(prd,/카카오 연결 해제/);
+  assert.match(setup,/KAKAO_ADMIN_KEY/);assert.match(setup,/카카오 연결 해제/);
+  assert.match(terms,/카카오 연결 해제를 먼저 요청하고/);assert.match(terms,/연결 해제에 실패하면 탈퇴 완료로 처리하지 않습니다/);
 });
 
 test('signup document exposes four editable required fields and automatic Kakao disclosure', () => {

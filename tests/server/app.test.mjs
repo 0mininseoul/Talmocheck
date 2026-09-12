@@ -21,6 +21,8 @@ test('invalid crown can be explicitly excluded, cache reuses same owner/model/ha
 test('configuration and safe redirect guards',()=>{assert.throws(()=>loadConfig({}),/setup required/);assert.throws(()=>loadConfig({DEMO_MODE:'true',NODE_ENV:'production'}),/forbidden/);for(const unsafe of ['//evil.test','/\\evil.test','/%2e%2e//evil.example','/safe/%2e%2e//evil.example','/%5cevil.example','/%0aevil.example','https://evil.example'])assert.equal(safeNext(unsafe),'/',unsafe);assert.equal(safeNext('/result/x?ok=1'),'/result/x?ok=1');});
 test('Kakao OAuth scopes default empty and accept only a unique reviewed subset',()=>{
   assert.deepEqual(loadConfig({DEMO_MODE:'true'}).kakaoOauthScopes,[]);
+  assert.equal(loadConfig({DEMO_MODE:'true',KAKAO_ADMIN_KEY:'a'.repeat(32)}).kakaoAdminKey,'a'.repeat(32));
+  assert.throws(()=>loadConfig({DEMO_MODE:'true',KAKAO_ADMIN_KEY:'not-a-key'}),/KAKAO_ADMIN_KEY/);
   assert.deepEqual(loadConfig({DEMO_MODE:'true',KAKAO_OAUTH_SCOPES:'profile_nickname, account_email'}).kakaoOauthScopes,['profile_nickname','account_email']);
   assert.throws(()=>loadConfig({DEMO_MODE:'true',KAKAO_OAUTH_SCOPES:'profile_nickname,profile_nickname'}),/KAKAO_OAUTH_SCOPES/);
   assert.throws(()=>loadConfig({DEMO_MODE:'true',KAKAO_OAUTH_SCOPES:'profile_nickname,friends'}),/KAKAO_OAUTH_SCOPES/);

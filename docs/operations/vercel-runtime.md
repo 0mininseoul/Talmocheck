@@ -25,6 +25,7 @@ Keep existing Supabase/provider/security configuration. Add these production env
 - `GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID=vercel-production`
 - `GOOGLE_CLOUD_PROJECT=gen-lang-client-0311522474`
 - `VERTEX_SERVICE_ACCOUNT=hair-loss-vertex@gen-lang-client-0311522474.iam.gserviceaccount.com`
+- 회원 탈퇴 연결 해제용 서버 전용 `KAKAO_ADMIN_KEY`. 공개 설정으로 전달하지 않는다.
 - A private random `CRON_SECRET`, at least 32 characters.
 - `SERVICE_ENVIRONMENT=integration` for authored smoke validation, then `production` for final traffic. Allowed labels are production/integration/development/preview. If absent, existing NODE_ENV labeling remains. This setting changes metrics attribution only.
 

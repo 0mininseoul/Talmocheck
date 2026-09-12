@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {AppError} from '../../server/domain.mjs';
-import {KAKAO_SCOPES,validateOnboarding,verifiedIdentity} from '../../server/onboarding.mjs';
+import {KAKAO_SCOPES,validateOnboarding,verifiedIdentity,verifiedKakaoProviderId,unlinkKakaoAccount} from '../../server/onboarding.mjs';
 
 const now=Date.parse('2026-09-12T12:00:00+09:00');
 const valid={
@@ -127,4 +127,34 @@ test('verified identity requires a strict real ISO confirmation timestamp',()=>{
     assert.equal(verifiedIdentity({...base,email_confirmed_at}).emailVerified,false);
   }
   assert.equal(verifiedIdentity({...base,email_confirmed_at:'2026-09-12T01:02:03.123456Z'}).emailVerified,true);
+});
+
+test('Kakao unlink target comes only from one consistent trusted provider identity',()=>{
+  const trusted={
+    identities:[{provider:'kakao',id:'123456789',identity_data:{sub:'123456789',provider_id:'123456789'}}],
+    user_metadata:{sub:'999999999',provider_id:'999999999'},
+  };
+  assert.equal(verifiedKakaoProviderId(trusted),'123456789');
+  assert.equal(verifiedKakaoProviderId({...trusted,identities:[...trusted.identities,{provider:'kakao',id:'123456789'}]}),null);
+  assert.equal(verifiedKakaoProviderId({...trusted,identities:[{provider:'kakao',id:'123456789',identity_data:{sub:'987654321'}}]}),null);
+  assert.equal(verifiedKakaoProviderId({identities:[{provider:'kakao',id:'9223372036854775808'}]}),null);
+  assert.equal(verifiedKakaoProviderId({identities:[],user_metadata:{sub:'123456789'}}),null);
+});
+
+test('Kakao unlink uses the server admin key without leaking provider failures',async()=>{
+  const calls=[];
+  await unlinkKakaoAccount({adminKey:'a'.repeat(32),providerId:'123456789',fetchImpl:async(url,options)=>{calls.push([url,options]);return new Response('{"id":123456789}',{status:200,headers:{'content-type':'application/json'}});}});
+  assert.equal(calls[0][0],'https://kapi.kakao.com/v1/user/unlink');
+  assert.equal(calls[0][1].method,'POST');
+  assert.equal(calls[0][1].headers.Authorization,`KakaoAK ${'a'.repeat(32)}`);
+  assert.equal(String(calls[0][1].body),'target_id_type=user_id&target_id=123456789');
+  await unlinkKakaoAccount({adminKey:'a'.repeat(32),providerId:'123456789',fetchImpl:async()=>new Response('{"msg":"not linked","code":-101}',{status:400})});
+  await assert.rejects(
+    unlinkKakaoAccount({adminKey:'b'.repeat(32),providerId:'123456789',fetchImpl:async()=>new Response('{"msg":"raw provider secret"}',{status:503})}),
+    error=>error.code==='ACCOUNT_UNLINK_PENDING'&&!/raw|secret|bbbb/.test(error.message),
+  );
+  let called=false;
+  await assert.rejects(unlinkKakaoAccount({adminKey:'',providerId:'123456789',fetchImpl:async()=>{called=true;}}),error=>error.code==='ACCOUNT_UNLINK_PENDING');
+  await assert.rejects(unlinkKakaoAccount({adminKey:'c'.repeat(32),providerId:null,fetchImpl:async()=>{called=true;}}),error=>error.code==='ACCOUNT_UNLINK_PENDING');
+  assert.equal(called,false);
 });

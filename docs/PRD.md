@@ -458,7 +458,7 @@ flowchart TD
 
 만료 시 접근 차단과 정기 삭제 작업 하나로 Storage·DB를 함께 정리한다. 삭제 버튼도 즉시 접근을 차단한다. 호스팅 로그에 사진·문진·연락처를 출력하지 않는다. Supabase 백업·로그, Vertex AI와 OpenAI의 악용 방지·요청 보관은 공급자 설정을 별도로 확인한다. **Supabase에서 지운다고 외부 사본까지 동시에 지워지는 것은 아니다.** [Supabase 백업](https://supabase.com/docs/guides/platform/backups), [Vertex AI 데이터 보관](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/vertex-ai-zero-data-retention)
 
-상용 적용 전에 실제 설정과 안내를 맞춘다. 추가 이미지 저장소·검색 grounding·장기 컨텍스트 캐시는 도입하지 않는다. 탈퇴 시 서비스가 제어하는 파일·기록과 Supabase Auth 인증 계정을 삭제한다. 이 동작이 카카오 계정·카카오 보관 동의 기록 삭제나 카카오 연결 해제를 수행한다고 약속하지 않으며, 카카오 쪽 기록과 동의 관리는 공급자 정책과 계정 기능으로 구분한다. 서비스 데이터의 30일 보관과 공급자 잔여 사본도 구분해서 설명한다.
+상용 적용 전에 실제 설정과 안내를 맞춘다. 추가 이미지 저장소·검색 grounding·장기 컨텍스트 캐시는 도입하지 않는다. 실제 회원 탈퇴는 Supabase가 검증한 단일 카카오 provider identity의 숫자 식별자로 카카오 연결 해제를 먼저 요청한다. 서버 전용 `KAKAO_ADMIN_KEY`는 브라우저·응답·로그에 노출하지 않는다. 연결 해제 실패 시 서비스 자료 삭제를 시작하거나 탈퇴 완료로 응답하지 않는다. 성공한 뒤 서비스가 제어하는 파일·기록과 Supabase Auth 인증 계정을 삭제한다. 이 과정은 카카오 계정 자체를 삭제하지 않으며, 카카오가 별도로 보관하는 기록에는 공급자 정책과 권리 절차가 적용된다. 서비스 데이터의 30일 보관과 공급자 잔여 사본도 구분해서 설명한다.
 
 ### 11.3 초기 Storage 예산
 
@@ -515,7 +515,7 @@ Vercel은 사용자 지정 **ym5373@gachon.ac.kr** 계정의 `0minseouls-project
 | AI | 전용 Vertex 관찰 2회(로컬·이전 Vercel), OpenAI 생성 1회, 원장·비공개 파일 저장/삭제, 새 팀 production 빌드 토큰 교환 | 실제 사진 품질 표본; 새 팀 유료 추론은 반복하지 않음 |
 | 관리자 | 서버·화면 독립 리뷰와 권한·회원·결과·삭제 통합 검증, Google 전용 로그인 규칙 | Supabase Google provider 설정과 `tnsb5373@gmail.com` 실계정 왕복 |
 | Amplitude | 실제 집계 API, 전환·방문·유입 차트 3개, integration 이벤트 전달 | 실서비스 방문 후 production 지표 확인 |
-| 카카오 | 키와 Supabase 공급자 설정, 앱 1575263의 기존 도메인·callback 저장 및 로그인 ON 재확인 | 7개 필수 항목 동의 심사, talmocheck 도메인 전체 재확인, 실제 로그인·가입·공유, 연결 해제 웹훅 |
+| 카카오 | 키와 Supabase 공급자 설정, 앱 1575263의 기존 도메인·callback 저장 및 로그인 ON 재확인 | 7개 필수 항목 동의 심사, talmocheck 도메인 전체 재확인, 실제 로그인·가입·공유·Admin API 연결 해제 왕복, 외부 연결 해제 웹훅 |
 | Vercel | 올바른 계정 이전, 기존 origin의 환경변수·WIF 변경·토큰 교환, READY 배포·공개 화면·비유료 큐·삭제 | talmocheck canonical origin 설정·재배포·실제 OAuth, GitHub `0mininseoul/Talmocheck` 연결, 상업 운영 전 플랜 확인 |
 
 검증용 사진·가상 방문과 실제 이용자 트래픽을 구분한다. 원격 AI 검증의 사용량 기반 합계 예상 비용은 USD 0.019827이며 공급자의 청구 확정액이 아니다. 이전 계정 배포의 성공을 새 계정에서 검증한 것으로 표시하지 않는다. 유료 플랜 전환은 하지 않았고 개발·통합 배포를 상업 출시 완료로 표시하지 않는다.

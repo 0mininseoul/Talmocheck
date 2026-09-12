@@ -7,6 +7,7 @@ Node.js 24 이상에서 `npm install` 후 `npm start`와 `npm run worker`를 별
 - `ADMIN_GOOGLE_EMAILS`: Supabase `getUser()`로 확인한 Google 공급자와 검증 이메일을 함께 검사하는 쉼표 목록. production의 정확한 운영 허용값은 `tnsb5373@gmail.com`이다. 사용자 메타데이터의 이메일이나 브라우저 입력은 권한 근거가 아니다.
 - `ADMIN_USER_IDS`: Supabase `getUser()`로 검증한 UUID의 선택적 쉼표 목록. production의 Google 전용 관리자 구성에서는 비워 두며, 빈 UUID 목록이 `ADMIN_GOOGLE_EMAILS`의 정확한 Google 허용 조건을 막지 않는다.
 - `DEMO_ADMIN_ENABLED=true`: `DEMO_MODE=true`이면서 production이 아닌 경우의 모의 로그인에만 관리자 권한을 준다.
+- `KAKAO_ADMIN_KEY`: 실제 카카오 회원 탈퇴 때 서버가 연결 해제 Admin API에만 사용하는 32자리 비밀키. 브라우저·공개 설정·로그에 전달하지 않는다. 누락되거나 연결 해제가 실패하면 로컬 자료 삭제 전 고정 오류로 중단한다. 데모에서는 사용하지 않는다.
 - `VERTEX_SERVICE_ACCOUNT`: 선택적 전용 서비스 계정 이메일. `GOOGLE_CLOUD_PROJECT`와 같은 프로젝트여야 한다. 기존 ADC로 30분 impersonation 자격을 얻어 해당 계정만 사용하며 실패 시 원본 ADC 계정으로 되돌아가지 않는다. 전역 gcloud 로그인이나 ADC 파일을 변경하지 않는다. 비어 있으면 런타임 ADC를 사용한다.
 - `AMPLITUDE_API_KEY`, `AMPLITUDE_SECRET_KEY`: 수집 및 Dashboard REST 조회용 서버 비밀. `AMPLITUDE_REGION=US|EU`, 프로젝트 ID와 차트 링크는 `.env.example` 참고. 미설정 이벤트는 local 상태로만 남고 나중에 키를 추가해도 재전송하지 않는다.
 - `NODE_ENV=production`의 실제 서버 이벤트만 운영 차트에 포함한다. 브라우저가 environment를 덮어쓸 수 없다. 프로젝트 timezone을 검증하기 전에는 `unknown/project-default`로 표시한다. DB 운영 기간은 KST, 기존 일일 작업 제한은 UTC이다.

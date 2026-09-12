@@ -96,7 +96,9 @@ supabase stop --workdir tests/integration/.local-runtime
 
 ## 카카오 키 연결 시 확인
 
-Supabase Kakao OAuth에는 REST API 키(client_id)와 카카오 로그인 Client Secret(client_secret)이 필요하다. 카카오의 새 REST API 키는 Client Secret이 기본 활성화되어 있다. 브라우저 공유에는 별도의 JavaScript 키를 사용한다. 실제 키는 이 레포의 비공개 환경에 저장하고 등록할 Redirect URI는 지정 Supabase 프로젝트의 `/auth/v1/callback`이다. 서버 앱으로 돌아오는 URL은 별도 Supabase 허용 목록으로 관리한다.
+Supabase Kakao OAuth에는 REST API 키(client_id)와 카카오 로그인 Client Secret(client_secret)이 필요하다. 카카오의 새 REST API 키는 Client Secret이 기본 활성화되어 있다. 브라우저 공유에는 별도의 JavaScript 키를 사용한다. 회원 탈퇴의 카카오 연결 해제에는 서버 전용 `KAKAO_ADMIN_KEY`를 사용하며 해당 Admin 키의 사용 가능 API에서 카카오 로그인 사용자 연결 해제를 허용해야 한다. 실제 키는 이 레포의 비공개 환경과 Vercel production secret에만 저장하며 공개 설정 API·브라우저·로그로 전달하지 않는다. 등록할 Redirect URI는 지정 Supabase 프로젝트의 `/auth/v1/callback`이고 서버 앱으로 돌아오는 URL은 별도 Supabase 허용 목록으로 관리한다.
+
+실제 탈퇴 요청은 Supabase `getUser()`가 확인한 단일 Kakao identity의 숫자 provider ID를 `https://kapi.kakao.com/v1/user/unlink`에 전송한다. 연결 해제가 실패하거나 ID·Admin 키가 없으면 서비스 데이터 삭제를 시작하지 않고 고정된 503 오류를 반환한다. 앞선 요청에서 이미 연결 해제된 동일 ID에 대한 카카오 공식 `-101` 응답만 완료 상태로 취급해 후속 로컬 삭제를 재시도할 수 있다. 데모 모드는 카카오 API를 호출하지 않는다. Admin 키 설정 뒤에는 테스트 계정으로 연결 해제, 로컬 프로필·분석 삭제, Supabase Auth 삭제까지 한 번의 탈퇴 흐름으로 확인한다.
 
 [Supabase Kakao 공식 설정](https://supabase.com/docs/guides/auth/social-login/auth-kakao), [Kakao REST 로그인 공식 문서](https://developers.kakao.com/docs/ko/kakaologin/rest-api). 키·앱 도메인을 받은 후 실제 설정을 확인하며 아직 카카오 로그인이나 친구 전송을 검증한 상태는 아니다.
 

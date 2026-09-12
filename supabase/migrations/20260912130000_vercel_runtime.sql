@@ -28,8 +28,8 @@ create function public.runtime_due_transfers() returns setof public.storage_tran
 $$;
 create function public.runtime_due_profile_media_transfers() returns setof public.member_profile_media_transfers language sql security invoker set search_path='' as $$
  select * from public.member_profile_media_transfers where
- ((cleanup_requested or state in ('committed','restore_pending','restored','deletion')) and (checked_at is null or checked_at<=now()-interval '1 hour')) or
- (not cleanup_requested and state not in ('committed','restore_pending','restored','deletion') and created_at<=now()-interval '5 minutes')
+ ((cleanup_requested or state in ('committed','restore_pending','restored','discarded','deletion')) and (checked_at is null or checked_at<=now()-interval '1 hour')) or
+ (not cleanup_requested and state not in ('committed','restore_pending','restored','discarded','deletion') and created_at<=now()-interval '5 minutes')
  order by checked_at nulls first,path limit 10;
 $$;
 create function public.runtime_prune() returns void language plpgsql security invoker set search_path='' as $$
@@ -53,7 +53,7 @@ create function public.runtime_next_work(p_analytics boolean default true) retur
  union all select retry_at from public.revoked_accounts where not auth_deleted
  union all select coalesce(checked_at+interval '1 hour',now()) from public.storage_transfers where cleanup_requested
  union all select now() where exists(select 1 from public.runtime_due_transfers())
- union all select case when cleanup_requested or state in ('committed','restore_pending','restored','deletion') then coalesce(checked_at+interval '1 hour',now()) else created_at+interval '5 minutes' end from public.member_profile_media_transfers
+ union all select case when cleanup_requested or state in ('committed','restore_pending','restored','discarded','deletion') then coalesce(checked_at+interval '1 hour',now()) else created_at+interval '5 minutes' end from public.member_profile_media_transfers
  union all select now() where exists(select 1 from public.runtime_due_profile_media_transfers())
  union all select now() where exists(select 1 from public.ai_requests where started_at<now()-interval '30 days')
  or exists(select 1 from public.ai_requests r where exists(select 1 from public.analyses a where a.id=r.analysis_id and (a.document->>'deletedAt' is not null or a.document->>'expiresAt'<=to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) or exists(select 1 from public.revoked_accounts a where a.user_id=r.user_id))

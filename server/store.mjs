@@ -84,6 +84,11 @@ export class SupabaseStore {
         if(row.previous_document){const backup=check(await this.client.storage.from(this.bucket).download(row.backup_path));const bytes=Buffer.from(await backup.arrayBuffer());check(await this.client.storage.from(this.bucket).upload(stable,bytes,{contentType:'image/webp',upsert:true,cacheControl:'0'}));}
         else check(await this.client.storage.from(this.bucket).remove([stable]));
         check(await this.client.storage.from(this.bucket).remove(auxiliary));
+      }else if(row.state==='discarded')check(await this.client.storage.from(this.bucket).remove(auxiliary));
+      else if(['pending','staged'].includes(row.state)){
+        check(await this.client.storage.from(this.bucket).remove(auxiliary));
+        check(await this.client.from('member_profile_media_transfers').update({state:'discarded',checked_at:at}).eq('path',row.path));row.state='discarded';
+        return true;
       }else if(['backed_up','overwritten','restore_pending'].includes(row.state)){
         if(row.previous_document){const backup=check(await this.client.storage.from(this.bucket).download(row.backup_path));const bytes=Buffer.from(await backup.arrayBuffer());check(await this.client.storage.from(this.bucket).upload(stable,bytes,{contentType:'image/webp',upsert:true,cacheControl:'0'}));}
         else check(await this.client.storage.from(this.bucket).remove([stable]));
@@ -92,7 +97,7 @@ export class SupabaseStore {
       }else check(await this.client.storage.from(this.bucket).remove(auxiliary));
       check(await this.client.from('member_profile_media_transfers').delete().eq('path',row.path));return true;
     }catch(error){
-      const retryState=row.cleanup_requested?'deletion':['committed','restored'].includes(row.state)?row.state:'restore_pending';try{check(await this.client.from('member_profile_media_transfers').update({state:retryState,checked_at:at}).eq('path',row.path));}catch{}
+      const retryState=row.cleanup_requested?'deletion':['committed','restored','discarded'].includes(row.state)?row.state:['pending','staged'].includes(row.state)?'discarded':'restore_pending';try{check(await this.client.from('member_profile_media_transfers').update({state:retryState,checked_at:at}).eq('path',row.path));}catch{}
       if(strict)throw new AppError('PROFILE_RESTORE_PENDING','이전 프로필 사진 복구를 완료하지 못했어요. 서버가 다시 시도합니다.',503);return false;
     }
   }
@@ -118,7 +123,7 @@ export class SupabaseStore {
   async cleanupProfileMedia(userId,{deadline=Infinity}={}){
     let query=this.client.from('member_profile_media_transfers').select('path,user_id,stable_path,backup_path,state,previous_document,next_document,cleanup_requested,created_at,checked_at').order('checked_at',{nullsFirst:true}).limit(100);if(userId)query=query.eq('user_id',profileUser(userId));
     const rows=check(await query),cutoff=this.clock()-PROFILE_TRANSFER_GRACE;
-    for(const row of rows){if(Date.now()>=deadline)break;if(row.state==='restored'&&Date.parse(row.checked_at)>this.clock()-60*60*1000)continue;if(!row.cleanup_requested&&!['committed','restored','restore_pending','deletion'].includes(row.state)&&Date.parse(row.created_at)>=cutoff)continue;await this.reconcileProfileTransfer(row);}
+    for(const row of rows){if(Date.now()>=deadline)break;if(['restored','discarded'].includes(row.state)&&Date.parse(row.checked_at)>this.clock()-60*60*1000)continue;if(!row.cleanup_requested&&!['committed','restored','discarded','restore_pending','deletion'].includes(row.state)&&Date.parse(row.created_at)>=cutoff)continue;await this.reconcileProfileTransfer(row);}
   }
   async deleteProfile(userId){const id=profileUser(userId);await this.rpc('delete_member_profile',{p_user:id});try{await this.cleanupProfileMedia(id);}catch{}}
   async get(id) {return check(await this.client.from('analyses').select('document,revision').eq('id',id).maybeSingle())?.document??null;}

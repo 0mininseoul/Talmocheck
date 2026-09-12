@@ -83,7 +83,7 @@ test('Supabase profile methods use server-only atomic RPCs with narrowed copied 
 });
 
 function supabaseProfileFixture(){
- const tables={profiles:new Map(),media:new Map(),transfers:[]},objects=new Map(),control={failCommit:false,failRestore:false,restoring:false};let now=Date.parse('2026-09-12T05:00:00.000Z');
+ const tables={profiles:new Map(),media:new Map(),transfers:[]},objects=new Map(),control={failCommit:false,failRestore:false,failStageUpload:false,failBackupUpload:false,restoring:false};let now=Date.parse('2026-09-12T05:00:00.000Z');
  const selected=query=>tables.transfers.filter(row=>query.filters.every(filter=>filter(row))).slice(0,query.max);
  class Query{
   constructor(table){this.table=table;this.filters=[];this.max=Infinity;this.action='select';}
@@ -100,7 +100,7 @@ function supabaseProfileFixture(){
   from:table=>new Query(table),
   rpc:async(name,args)=>{if(name==='save_member_profile'){const row=result();row.document=structuredClone(args.p_document);tables.profiles.set(args.p_user,row);return {data:structuredClone(row),error:null};}if(name==='get_member_profile'){const row=tables.profiles.get(args.p_user);if(!row)return {data:null,error:null};return {data:{...structuredClone(row),photo:structuredClone(tables.media.get(args.p_user)||null)},error:null};}if(name==='commit_member_profile_photo'){const transfer=tables.transfers.find(row=>row.path===args.p_path);if(control.failCommit){control.restoring=true;return {data:null,error:{message:'simulated DB failure'}};}tables.media.set(transfer.user_id,structuredClone(transfer.next_document));transfer.state='committed';return {data:structuredClone(transfer.next_document),error:null};}throw new Error(name);},
   storage:{from:()=>({
-   upload:async(path,bytes)=>{if(control.restoring&&control.failRestore&&path.endsWith('/avatar.webp'))return {data:null,error:{message:'simulated restoration failure'}};objects.set(path,Buffer.from(bytes));return {data:{path},error:null};},
+   upload:async(path,bytes)=>{if(control.failStageUpload&&path.includes('/staging/'))return {data:null,error:{message:'simulated staging uncertainty'}};if(control.failBackupUpload&&path.includes('/backup/'))return {data:null,error:{message:'simulated backup uncertainty'}};if(control.restoring&&control.failRestore&&path.endsWith('/avatar.webp'))return {data:null,error:{message:'simulated restoration failure'}};objects.set(path,Buffer.from(bytes));return {data:{path},error:null};},
    download:async path=>objects.has(path)?{data:new Blob([objects.get(path)]),error:null}:{data:null,error:{status:404}},
    remove:async paths=>{for(const path of paths)objects.delete(path);return {data:paths,error:null};},
   })},
@@ -133,4 +133,18 @@ test('Supabase maintenance reconciles an interrupted overwrite from durable tran
  const nextBytes=(await f.store.replaceProfilePhoto(member,second),Buffer.from(f.objects.get(photo.path)));f.tables.media.set(member,photo);f.objects.set(photo.path,nextBytes);f.objects.set(backup,committed);f.objects.set(stage,nextBytes);f.tables.transfers.push({path:stage,user_id:member,stable_path:photo.path,backup_path:backup,state:'overwritten',previous_document:photo,next_document:{...photo,bytes:nextBytes.length},cleanup_requested:false,created_at:new Date(f.now-6*60*1000).toISOString(),checked_at:null});
  assert.deepEqual(await f.store.readProfilePhoto(member,photo.path),committed,'uncommitted stable bytes must remain hidden behind the durable backup');await f.store.cleanupProfileMedia();assert.deepEqual(f.objects.get(photo.path),committed);assert.equal(f.tables.transfers[0].state,'restored');
  f.objects.set(photo.path,nextBytes);assert.deepEqual(await f.store.readProfilePhoto(member,photo.path),committed,'a late overwrite stays hidden until delayed verification');f.advance(3600000);await f.store.cleanupProfileMedia();assert.deepEqual(f.objects.get(photo.path),committed);assert.equal(f.tables.transfers.length,0);assert.deepEqual([...f.objects.keys()],[photo.path]);
+});
+
+test('Supabase staging upload uncertainty retains a tombstone that removes a late commit',async()=>{
+ const f=supabaseProfileFixture();await f.store.saveProfile(member,completedProfile);
+ const first=await sharp({create:{width:320,height:300,channels:3,background:'teal'}}).png().toBuffer(),second=await sharp({create:{width:300,height:320,channels:3,background:'red'}}).png().toBuffer(),photo=await f.store.replaceProfilePhoto(member,first),committed=Buffer.from(f.objects.get(photo.path));
+ f.control.failStageUpload=true;await assert.rejects(()=>f.store.replaceProfilePhoto(member,second),error=>error.code==='STORE_UNAVAILABLE');const transfer=f.tables.transfers[0];assert.equal(transfer.state,'discarded');assert.deepEqual([...f.objects.keys()],[photo.path]);
+ f.objects.set(transfer.path,Buffer.from('late stage'));assert.equal(f.tables.transfers.length,1,'the first cleanup pass must retain the durable tombstone');f.advance(3600000);await f.store.cleanupProfileMedia();assert.deepEqual([...f.objects.keys()],[photo.path]);assert.deepEqual(f.objects.get(photo.path),committed);assert.equal(f.tables.transfers.length,0);
+});
+
+test('Supabase backup upload uncertainty retains a tombstone that removes a late commit',async()=>{
+ const f=supabaseProfileFixture();await f.store.saveProfile(member,completedProfile);
+ const first=await sharp({create:{width:320,height:300,channels:3,background:'teal'}}).png().toBuffer(),second=await sharp({create:{width:300,height:320,channels:3,background:'red'}}).png().toBuffer(),photo=await f.store.replaceProfilePhoto(member,first),committed=Buffer.from(f.objects.get(photo.path));
+ f.control.failBackupUpload=true;await assert.rejects(()=>f.store.replaceProfilePhoto(member,second),error=>error.code==='STORE_UNAVAILABLE');const transfer=f.tables.transfers[0];assert.equal(transfer.state,'discarded');assert.deepEqual([...f.objects.keys()],[photo.path]);
+ f.objects.set(transfer.backup_path,Buffer.from(committed));assert.equal(f.tables.transfers.length,1,'the first cleanup pass must retain the durable tombstone');f.advance(3600000);await f.store.cleanupProfileMedia();assert.deepEqual([...f.objects.keys()],[photo.path]);assert.deepEqual(f.objects.get(photo.path),committed);assert.equal(f.tables.transfers.length,0);
 });

@@ -34,7 +34,7 @@ create table public.member_profile_media_transfers (
  user_id uuid not null,
  stable_path text not null,
  backup_path text,
- state text not null default 'pending' check(state in ('pending','staged','backed_up','overwritten','committed','restore_pending','restored','deletion')),
+ state text not null default 'pending' check(state in ('pending','staged','backed_up','overwritten','committed','restore_pending','restored','discarded','deletion')),
  previous_document jsonb,
  next_document jsonb,
  cleanup_requested boolean not null default false,

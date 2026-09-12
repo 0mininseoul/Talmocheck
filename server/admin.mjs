@@ -3,7 +3,16 @@ import {AppError} from './domain.mjs';
 import {isUuid,operations,pagination,windowFor} from './operations.mjs';
 import {createAnalytics} from './amplitude.mjs';
 const missing=()=>new AppError('NOT_FOUND','결과를 찾을 수 없거나 보관기간이 끝났어요.',404);
-export function isAdmin(identity,config){if(!isUuid(identity?.userId))return false;if(config.demo)return config.env.NODE_ENV!=='production'&&config.env.DEMO_ADMIN_ENABLED==='true';return (config.env.ADMIN_USER_IDS||'').split(',').map(s=>s.trim().toLowerCase()).filter(isUuid).includes(identity.userId.toLowerCase());}
+export function isAdmin(identity,config){
+  if(!isUuid(identity?.userId))return false;
+  if(config.demo)return config.env.NODE_ENV!=='production'&&config.env.DEMO_ADMIN_ENABLED==='true';
+  const userId=identity.userId.toLowerCase();
+  const uuidAllowed=(config.env.ADMIN_USER_IDS||'').split(',').map(s=>s.trim().toLowerCase()).filter(isUuid).includes(userId);
+  if(uuidAllowed)return true;
+  const email=typeof identity.email==='string'?identity.email.trim().toLowerCase():'';
+  const emailAllowed=(config.adminGoogleEmails||[]).includes(email);
+  return identity.emailVerified===true&&Array.isArray(identity.providers)&&identity.providers.includes('google')&&emailAllowed;
+}
 const pick=(object,keys)=>Object.fromEntries(keys.filter(k=>object?.[k]!==undefined).map(k=>[k,object[k]]));
 export const analysisSummary=a=>({...pick(a,['id','userId','createdAt','expiresAt','status','note','demo']),hasReport:!!a.report,photoCount:a.photos?.length||0,error:a.status==='failed'?'analysis_failed':null});
 const requestDto=r=>pick(r,['id','provider','model','kind','analysisId','userId','startedAt','endedAt','status','error','latencyMs','imagesReturned','usage','estimatedUsd','pricing','demo']);

@@ -31,7 +31,7 @@ Do not claim live Supabase/OAuth/AI/share verification from development fixture 
 
 ## Vercel account isolation
 
-The assigned account is `ym5373@gachon.ac.kr` (user `seJt7FFls0sDspdYfcS1kxEQ`, username `0mininseoul`), team `0minseouls-projects` (`team_USVQhzAzs57gIGsmuHIRKv3f`), project `hair-loss-diagnostic` (`prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`). Canonical domain: `https://hair-loss-diagnostic.vercel.app`.
+The assigned account is `ym5373@gachon.ac.kr` (user `seJt7FFls0sDspdYfcS1kxEQ`, username `0mininseoul`), team `0minseouls-projects` (`team_USVQhzAzs57gIGsmuHIRKv3f`), project `hair-loss-diagnostic` (`prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`). Canonical domain: `https://talmocheck.vercel.app`.
 
 - Use `node scripts/vercel-account.mjs <command>` for repository Vercel CLI operations. It fixes `--global-config .vercel/account --scope 0minseouls-projects` and verifies local link plus actual account/team/project before mutations.
 - `.vercel/account` contains private repository-exclusive CLI auth. Never use or change machine-global Vercel login, supply caller token/scope overrides, print credentials, or package this directory.

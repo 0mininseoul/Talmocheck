@@ -7,7 +7,7 @@ export const VERCEL_TARGET=Object.freeze({
  email:'ym5373@gachon.ac.kr',userId:'seJt7FFls0sDspdYfcS1kxEQ',username:'0mininseoul',
  scope:'0minseouls-projects',teamId:'team_USVQhzAzs57gIGsmuHIRKv3f',
  project:'hair-loss-diagnostic',projectId:'prj_p18qAtA4P5N0iGsJkGE28ldt3VW7',
- origin:'https://hair-loss-diagnostic.vercel.app',
+ origin:'https://talmocheck.vercel.app',
 });
 const repository=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 export function createVercelBoundary({cwd=repository,exec=execFileSync,env=process.env,

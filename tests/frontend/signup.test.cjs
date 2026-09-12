@@ -5,6 +5,24 @@ const path = require('node:path');
 
 const publicFile = name => path.join(__dirname, '../../public', name);
 
+test('privacy notice documents required Kakao and signup profile fields without exposing profile PII to AI or Amplitude', () => {
+  const privacy = fs.readFileSync(publicFile('privacy.html'), 'utf8').normalize('NFC');
+  const has = value => assert.ok(privacy.includes(value.normalize('NFC')), value);
+  for (const field of ['닉네임','프로필 사진','카카오계정 이메일','이름','성별','출생연도','전화번호']) has(field);
+  for (const requirement of [
+    '카카오 로그인에서 자동으로 확인',
+    '회원가입 화면에서 직접 입력',
+    '모두 필수',
+    '계정 탈퇴할 때까지',
+    '각각 수집·생성일부터 30일',
+    'Supabase',
+    '열람·정정·처리 중단·삭제·동의 철회 요청',
+    '회원 프로필 정보는 Vertex AI, OpenAI 등 AI 공급자에게 전송하지 않습니다.',
+    '회원 프로필 정보는 Amplitude에 전송하지 않습니다.',
+    '내 기록에서 자료를 열람하거나 개별 기록 삭제·공유 중단',
+  ]) has(requirement);
+});
+
 test('signup document exposes four editable required fields and automatic Kakao disclosure', () => {
   const html = fs.readFileSync(publicFile('signup.html'), 'utf8');
   assert.match(html, /<title>[^<]*탈모 판독기/);

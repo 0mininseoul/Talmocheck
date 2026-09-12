@@ -28,9 +28,15 @@ node scripts/supabase-account.mjs db advisors --linked --type security --level w
 | 카카오 로그인 | REST API key(client ID), Kakao Login client secret | Supabase Auth의 Kakao provider 설정 |
 | 카카오톡 공유 | JavaScript key, 허용된 웹 도메인·서비스 링크 | 서버 `KAKAO_JAVASCRIPT_KEY`로 전달하고 공개 설정 API에서 브라우저 SDK 초기화 |
 
-카카오에 등록할 로그인 callback은 Supabase가 표시하는 `https://<project-ref>.supabase.co/auth/v1/callback`이다. Supabase의 허용 redirect에는 이 앱의 `https://<서비스 도메인>/auth/callback`을 등록한다. 서로 다른 두 callback을 혼동하지 않는다. 로컬 OAuth 검증에서는 공식 local Auth callback과 로컬 앱 callback을 각각 등록한다. 계정 이메일을 요청하지 않으면 Supabase Kakao 설정의 ‘이메일 없는 사용자 허용’을 확인한다. [Supabase Kakao 설정](https://supabase.com/docs/guides/auth/social-login/auth-kakao)
+카카오에 등록할 로그인 callback은 Supabase의 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. Supabase Site URL과 허용 redirect에는 `https://talmocheck.vercel.app`, `https://talmocheck.vercel.app/auth/callback`을 등록한다. 서로 다른 두 callback을 혼동하지 않는다. 회원 OAuth는 닉네임·프로필 사진·카카오계정 이메일 3항목이 모두 있어야 진행하며 승인 전에는 미승인 scope를 요청하지 않는다. [Supabase Kakao 설정](https://supabase.com/docs/guides/auth/social-login/auth-kakao)
 
 공유 버튼은 클릭 시 카카오 공식 SDK의 친구·채팅방 선택 화면을 연다. 앱이 친구 목록을 직접 수집하거나 자동 전송하지 않는다. 공유 데이터는 먼저 준비해 클릭 시 팝업을 여는 동작이 브라우저에서 차단되지 않게 한다. SDK 호출 성공을 메시지 전송 완료로 기록하지 않는다. 실제 모바일 카카오톡·미설치 브라우저·취소·도메인 오류를 각각 확인한다. [Kakao JavaScript 공유](https://developers.kakao.com/docs/ko/kakaotalk-share/js-link)
+
+## 2.1 회원가입과 관리자 로그인
+
+카카오 로그인 뒤 미완료 회원은 `/signup`으로 이동한다. 닉네임·프로필 사진·카카오계정 이메일은 카카오 응답에서 자동으로 확인하며 화면에 값이나 수정 입력란을 표시하지 않는다. 가입 화면은 이름·성별·출생연도·전화번호만 입력받는다. 7개 필수 프로필 항목과 이용약관·개인정보 수집·이용 동의가 모두 준비되어야 게스트 결과를 계정에 연결한다. 프로필 자료는 탈퇴 시까지, 기존 분석 사진·문진·결과는 30일 보관한다. 이 프로필 자료는 AI나 Amplitude에 보내지 않는다.
+
+관리자 Google OAuth에는 별도 Google Web client를 사용한다. 허용 origin은 `https://talmocheck.vercel.app`, Google에 등록할 Supabase callback은 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. 관리자 CTA는 `/auth/google?next=/admin`만 사용하며 Supabase가 확인한 Google 공급자와 `tnsb5373@gmail.com`의 검증된 이메일을 모두 검사한다.
 
 ## 3. Vertex AI와 OpenAI
 
@@ -60,7 +66,7 @@ OpenAI 키는 서버 `OPENAI_API_KEY`에 설정한다. 기본 인물 모델은 P
 
 사용자가 만든 Amplitude 프로젝트862654의 API/Secret은 이 레포 `.env.local`과 지정 Vercel 프로젝트의 production 비밀 환경변수에 저장했다. US Dashboard API와 테스트 이벤트 수집, 운영 필터가 적용된 [대시보드](https://app.amplitude.com/analytics/gatita/dashboard/va7mehru)와 차트3개 저장을 확인했다. [Amplitude 설정](./amplitude.md)에 이벤트 정의와 정확한 집계 단위가 있다. 관리자의 차트 조회 Secret을 브라우저에 전달하지 않는다.
 
-[관리자 운영 설정](./admin.md)은 회원/분석/사진 권한, AI 사용량 추정, 삭제와 공유 중단을 설명한다. 실제 관리자 UUID는 Supabase에서 인증된 운영자 계정을 기준으로 `ADMIN_USER_IDS`에 명시한다. 빈 목록은 권한을 부여하지 않는다. 로컬 데모 관리자 옵션은 운영 인증의 대체 수단이 아니다.
+[관리자 운영 설정](./admin.md)은 회원/분석/사진 권한, AI 사용량 추정, 삭제와 공유 중단을 설명한다. 관리자는 회원 카카오 로그인과 분리한 Google OAuth를 사용하며 `ADMIN_GOOGLE_EMAILS=tnsb5373@gmail.com`의 정확한 검증 이메일만 허용한다. production에서는 `ADMIN_USER_IDS`를 비운다. 로컬 데모 관리자 옵션은 운영 인증의 대체 수단이 아니다.
 
 ## 연결 후 확인할 흐름
 
@@ -97,4 +103,4 @@ Supabase Kakao OAuth에는 REST API 키(client_id)와 카카오 로그인 Client
 
 ## Vercel 배포 결정
 
-사용자가 Vercel과 기본 도메인을 선택했다. 지정 프로젝트와 환경변수·WIF 상태는 [Vercel 설정 기록](./vercel-setup.md)에 기록한다. Vercel의 요청 크기·실행시간에 맞춘 worker adapter와 배포 파일 구성을 검토했고 실제 Linux 빌드 및 icn1 배포를 완료했다. 공개 주소는 https://hair-loss-diagnostic.vercel.app이며 실제 분석·로그인 검증 상태는 Vercel 설정 기록을 따른다. 운영자 어센텀, 문의 contact@ascentum.co.kr. 현재 Kakao Supabase Auth provider에 사용자 제공 REST key/Client Secret을 반영했고 실제 Kakao developer 도메인 설정과 OAuth 검증은 남아 있다.
+사용자가 지정한 최신 canonical origin은 https://talmocheck.vercel.app이다. 기존 Vercel 프로젝트와 계정·팀·WIF 경계는 유지하고 `APP_URL`, Supabase Site URL·redirect, Kakao 관련 웹 도메인을 새 origin으로 맞춘 뒤 재배포한다. 기존 hair-loss-diagnostic origin에서 확인한 Linux 빌드·icn1 실행은 과거 증거로 남긴다. private GitHub 저장소 `0mininseoul/Talmocheck` 생성과 기존 Vercel 프로젝트 Git 연결은 실제 readback 후 완료로 기록한다. 운영자 어센텀, 문의 contact@ascentum.co.kr.

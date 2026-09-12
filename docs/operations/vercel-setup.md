@@ -1,15 +1,15 @@
 # Vercel 배포와 계정
 
-확인일: 2026-09-12. 운영자 어센텀, 문의 contact@ascentum.co.kr.
+최초 확인 2026-09-12 · 최신 결정 반영 2026-09-13. 운영자 어센텀, 문의 contact@ascentum.co.kr.
 
 ## 현재 지정 계정
 
 - 사용자 계정: **ym5373@gachon.ac.kr** (verified primary), `0mininseoul`.
 - 팀: `0minseouls-projects`, `team_USVQhzAzs57gIGsmuHIRKv3f`. 계정 권한은 Owner, 현재 Hobby.
 - 프로젝트: `hair-loss-diagnostic`, `prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`.
-- 공개 도메인: **https://hair-loss-diagnostic.vercel.app**.
+- 최신 canonical origin: **https://talmocheck.vercel.app**. 프로젝트 이름과 ID는 변경하지 않는다.
 - 공식 프로젝트 이전을 완료했다. 프로젝트 ID, 도메인, 31개 환경변수 설정이 유지됐으며 이전 팀에서는 프로젝트가 조회되지 않는다. [이전 확인 결과](../superpowers/reports/vercel-transfer-readback.json)
-- 새 팀에서 최종 코드 배포 `dpl_4CSqHdzjZsGYCErSA61ciE7ffxtb`가 READY이며 일시 중지를 해제했다. 공개 주소가 이 배포를 가리키는지 재조회했다. [최종 상태](../superpowers/reports/vercel-final-readback.json)
+- 새 팀의 기존 코드 배포 `dpl_4CSqHdzjZsGYCErSA61ciE7ffxtb`와 당시 `hair-loss-diagnostic.vercel.app` alias가 READY였던 증거는 그대로 보존한다. 이는 새 talmocheck origin의 소스·환경변수·OAuth 재배포를 검증한 증거가 아니다. [기존 최종 상태](../superpowers/reports/vercel-final-readback.json)
 
 이 레포의 Vercel 인증은 무시된 `.vercel/account` 디렉터리에 따로 저장한다. 컴퓨터의 전역 Vercel 로그인은 다른 계정이며 변경하거나 사용하지 않는다. 모든 CLI 작업에 `--global-config .vercel/account --scope 0minseouls-projects`를 적용하고 실제 사용자·팀·프로젝트를 확인한다. 레포 전용 검증 래퍼와 환경변수 도구의 독립 검토를 완료했다. 호출자가 계정 옵션을 덮어쓰거나 `--`로 고정 옵션을 무효화하면 실행 전에 거절한다. `.vercel`과 `.env.local`은 소스 배포에 포함하지 않는다.
 
@@ -17,9 +17,13 @@
 
 환경변수 도구는 production 대상에 필요한 서버 값만 명시적으로 업로드한다. 비밀값은 stdin으로 전달하고 로그에는 이름만 남긴다. 사진·사용자 데이터가 담기는 Supabase는 별도 지정 계정의 `eupycijlcomdqtnahezl` 프로젝트를 그대로 사용한다.
 
-Vercel에는 Supabase 관리 PAT, DB 비밀번호, 개인 ADC, Kakao REST API 키와 Client Secret을 올리지 않는다. Kakao 로그인용 값은 지정 Supabase Auth provider에 저장한다. 브라우저 공유에 필요한 JavaScript 키만 공개 설정 API가 전달한다. `APP_URL`은 위 공개 도메인, 로컬 앱 URL은 localhost로 구분한다. `ADMIN_USER_IDS`는 실제 운영자 로그인 UUID 확인 전까지 비어 있으며 빈 목록은 관리자 권한을 주지 않는다.
+Vercel에는 Supabase 관리 PAT, DB 비밀번호, 개인 ADC, Kakao REST API 키와 Client Secret을 올리지 않는다. Kakao 로그인용 값은 지정 Supabase Auth provider에 저장한다. 브라우저 공유에 필요한 JavaScript 키만 공개 설정 API가 전달한다. `APP_URL=https://talmocheck.vercel.app`으로 설정하고 로컬 앱 URL은 localhost로 구분한다. 관리자는 `ADMIN_GOOGLE_EMAILS=tnsb5373@gmail.com`으로 지정하고 production의 `ADMIN_USER_IDS`는 비워 검증된 Google 공급자와 정확한 이메일 조건만 사용한다.
 
 현재 `SERVICE_ENVIRONMENT=integration`은 측정 이벤트 분류용이다. 인증 우회나 테스트 데이터 격리 수단으로 사용하지 않는다. `DEMO_MODE=false`, `DEMO_ADMIN_ENABLED=false`를 유지한다.
+
+## GitHub 연결
+
+private 저장소 목표는 `0mininseoul/Talmocheck`이며, 기존 Vercel 프로젝트 `prj_p18qAtA4P5N0iGsJkGE28ldt3VW7`를 이 저장소에 연결한다. 저장소 생성·초기 push·Vercel Git 연결은 외부 적용 단계다. 실제 readback 전에는 연결 완료로 표시하지 않는다. 다른 Vercel 계정이나 새 프로젝트를 만들지 않는다.
 
 ## Google AI 인증
 
@@ -39,9 +43,9 @@ Node 24 함수 3개를 Seoul `icn1`에서 실행한다. Supabase 작업·이벤�
 
 ## 카카오 연결
 
-서비스 도메인이 유지되어 기존 Supabase 사이트 URL과 앱 callback `https://hair-loss-diagnostic.vercel.app/auth/callback`을 변경할 필요가 없다. Kakao 개발자 앱 `탈모 판독기`(1575263)의 로그인 Redirect URI는 별도로 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. JavaScript SDK 도메인, REST 키 callback, 카카오톡 공유 웹 도메인·기본 도메인을 저장하고 재조회했으며 로그인은 ON이다. [설정 확인](../superpowers/reports/kakao-setup.json). 개발자 콘솔의 계정 상태/연결 해제 웹훅 미설정 알림은 별도 남아 있다.
+canonical origin 변경에 따라 Supabase Site URL과 앱 callback을 `https://talmocheck.vercel.app`, `https://talmocheck.vercel.app/auth/callback`으로 맞춰야 한다. Kakao 개발자 앱 `탈모 판독기`(1575263)의 로그인 Redirect URI는 별도로 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. 사용자가 JavaScript SDK 도메인과 앱 대표 도메인에는 talmocheck 주소를 반영했다. REST 로그인·공유 도메인·서비스 링크 등 나머지 항목은 재조회하고 새 운영 화면으로 7개 필수 개인정보 동의 항목 심사를 제출해야 한다. 이전 [설정 확인](../superpowers/reports/kakao-setup.json)은 old origin 시점의 역사 기록이다.
 
-실제 사용자의 OAuth 왕복, 관리자 UUID 지정, 카카오 공유 선택 화면 검증은 별도다. 친구에게 메시지를 보내는 행위는 특정 수신자에 대한 사용자 지시 없이 수행하지 않는다.
+실제 카카오 회원 OAuth·가입 왕복, 관리자 Google OAuth, 카카오 공유 선택 화면 검증은 별도다. 친구에게 메시지를 보내는 행위는 특정 수신자에 대한 사용자 지시 없이 수행하지 않는다.
 
 ## 비용과 출시 범위
 

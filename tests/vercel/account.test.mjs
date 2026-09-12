@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createVercelBoundary,VERCEL_TARGET} from '../../scripts/vercel-account.mjs';
+
+test('repository boundary exposes the canonical talmocheck origin',()=>{
+ assert.equal(VERCEL_TARGET.origin,'https://talmocheck.vercel.app');
+ assert.doesNotMatch(VERCEL_TARGET.origin,/hair-loss-diagnostic\.vercel\.app/);
+});
+
 function fixture(overrides={}){
  const calls=[];const responses={
   '/v2/user':{user:{id:VERCEL_TARGET.userId,email:VERCEL_TARGET.email,username:VERCEL_TARGET.username}},

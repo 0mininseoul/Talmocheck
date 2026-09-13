@@ -146,3 +146,13 @@ test('temporary QA grants only guest-owned reports without member or admin privi
   s.advance(60001);assert.equal((await get(c,id)).report,undefined);assert.equal((await c(result.report.character.url)).status,404);
   assert.equal((await c('/api/qa/access',{method:'POST',body:{token}})).status,403);
 });
+
+test('media URLs survive a hosting rewrite path parameter without weakening ownership',async t=>{
+ const s=await setup(t),c=s.client(),other=s.client(),id=await create(c);await photo(c,id);
+ const envelope=await get(c,id),url=envelope.teaser.photos[0].url;
+ // Vercel /api/:path* injects its captured route into the query.
+ const rewritten=url+'&path=media';
+ assert.equal((await c(rewritten)).status,200);
+ assert.equal((await other(rewritten)).status,404);
+ assert.equal((await c(rewritten.replace(/signature=[^&]+/,'signature=invalid'))).status,404);
+});

@@ -21,7 +21,7 @@
 
   function reportSections(report) {
     const labels = {
-      guidance:'확인 안내', summary:'이번 사진의 핵심', parts:'부위별 분석',
+      pattern:'형태와 덮임', guidance:'확인 안내', summary:'이번 사진의 핵심', parts:'부위별 분석',
       answers:'문진과의 연결', family:'가족력과 사진', age:'예상 대머리 나이',
       care:'할 것 / 하지 말 것', sources:'분석 기준과 참고 자료', records:'내 기록',
     };

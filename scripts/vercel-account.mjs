@@ -38,7 +38,7 @@ export function createVercelBoundary({cwd=repository,exec=execFileSync,env=proce
  }
  function run(args,{input}={}){
   // A terminator would turn our appended identity flags into positional values.
-  if(!Array.isArray(args)||!['deploy','inspect','ls','list','env','build','pull','git'].includes(args[0])||
+  if(!Array.isArray(args)||!['deploy','inspect','ls','list','env','build','pull','git','logs'].includes(args[0])||
    args.some(a=>typeof a!=='string'||a==='--'||/^(?:--(?:token|scope|team|project|name|global-config|local-config|cwd|debug)(?:=|$)|-[tSAQd](?:$|[^-]))/.test(a)))throw new Error('Unsupported Vercel command or identity override.');
   if(args[0]==='env'&&!['add','ls','list','pull','rm','remove','update'].includes(args[1]))throw new Error('Unsupported Vercel environment operation.');
   if(args[0]==='git'&&(args.length!==3||args[1]!=='connect'||args[2]!==VERCEL_TARGET.repository))throw new Error('Only the verified GitHub repository may be connected.');

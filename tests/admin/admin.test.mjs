@@ -106,3 +106,11 @@ test('admin answers keep uploaded crown but result photos match user selected an
  assert.deepEqual(d.analysis.photos.map(p=>p.part),['hairline','crown']);assert.deepEqual(d.analysis.report.photos.map(p=>p.part),['hairline']);
  await s.store.modify(a.id,current=>{current.includeCrown=true;});d=await(await s.call('/api/admin/analyses/'+a.id)).json();assert.deepEqual(d.analysis.report.photos.map(p=>p.part),['hairline','crown']);
 });
+
+test('admin photos and generated image survive hosting route-query collisions',async t=>{
+ const s=await setup(t),a=await analysis(s),d=await(await s.call('/api/admin/analyses/'+a.id)).json();
+ for(const url of [d.analysis.photos[0].url,d.analysis.report.character.url]){
+  assert.equal((await s.call(url+'&path=admin%2Fmedia')).status,200);
+  assert.equal((await s.call(url+'&path=admin%2Fmedia',{who:'member'})).status,403);
+ }
+});

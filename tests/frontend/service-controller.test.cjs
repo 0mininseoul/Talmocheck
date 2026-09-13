@@ -99,3 +99,17 @@ test('share revocation resumes current result media refresh without preparing a 
   h.state.route='capture';h.nodes.set('camera-input',{click(){clicks++;}});
   const opening=h.startCamera();assert.equal(clicks,1);await opening;assert.equal(h.requests.length,0);
  });
+
+test('QA guest sees teaser first then full report without opening login or member controls',async()=>{
+ const h=harness();h.state.authenticated=false;h.state.qaAccess=true;
+ const envelope={...report('A'),qaAccess:true,teaser:{id:'A',roast:'TEASER',photos:[]}};
+ const first=h.loadResult('A');h.reply('/api/analyses/A',envelope);await first;
+ assert.equal(h.state.route,'teaser');h.click({action:'open-login'});
+ h.reply('/api/analyses/A',envelope);await tick();
+ assert.equal(h.state.route,'report');assert.match(h.app.innerHTML,/REPORT-A/);
+ assert.doesNotMatch(h.app.innerHTML,/id="note-select"|data-nav="records"|data-action="reuse-answers"|\/export"/);
+ assert.notEqual(h.nodes.get('login-dialog').open,true);
+ assert.equal(h.state.authenticated,false);
+ const reload=h.loadResult('A');h.reply('/api/analyses/A',{status:'ready',teaser:envelope.teaser});await reload;
+ assert.equal(h.state.route,'teaser');
+});

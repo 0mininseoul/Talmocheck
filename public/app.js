@@ -28,7 +28,7 @@
   const visibleRoast = value => state.config.demo ? String(value || '').replace(/^\[데모 예시\]\s*/, '') : String(value || '');
 
   const state = {
-    config: { demo: false, kakaoJavaScriptKey: '' }, authenticated: false, onboardingRequired: false,
+    config: { demo: false, kakaoJavaScriptKey: '' }, authenticated: false, onboardingRequired: false, qaAccess: false, qaFull: false,
     route: 'landing', analysisId: null, analysisStatus: null, consents: {},
     capturePart: 'hairline', selectionVersion: 0, previewFile: null, previewUrl: null, uploading: false,
     uploaded: new Set(), includeCrown: false, answers: {}, editingQuestion: null,
@@ -40,7 +40,7 @@
   };
 
   function demoBanner() {
-    return state.config.demo ? '<div class="demo-banner">개발용 fixture · 실제 AI 판독 결과가 아닙니다</div>' : '';
+    return state.qaAccess ? '<div class="demo-banner">실제 AI 테스트 · 이 브라우저의 결과만 로그인 없이 확인</div>' : state.config.demo ? '<div class="demo-banner">개발용 fixture · 실제 AI 판독 결과가 아닙니다</div>' : '';
   }
 
   function brand({ share = false, records = false } = {}) {
@@ -130,6 +130,7 @@
   }
 
   function renderConsent() {
+    state.qaFull = false;
     stopTimers(); state.route = 'consent';
     app.innerHTML = view('start consent-only without-brand', `<div class="question-top"><button class="back" data-nav="landing" aria-label="랜딩으로 돌아가기">←</button><span>촬영 전 확인</span></div><div class="consent-heading"><h2>시작하기 전에<br>확인해주세요.</h2><p class="consent-intro">본인 사진으로만 참여해주세요.<br>확인이 끝나면 이마부터 촬영해요.</p></div>${state.pendingReusedAnswers ? '<div class="note-card"><b>이전 답변을 불러왔어요.</b><p>촬영 뒤 질문마다 지금도 맞는지 확인하고 제출해주세요.</p></div>' : ''}<div class="checks">
       <label class="check"><input type="checkbox" data-consent="adult" ${state.consents.adult ? 'checked' : ''}><span>만 19세 이상이며 본인 사진을 사용합니다.</span></label>
@@ -309,7 +310,7 @@
     state.currentEnvelope = payload;
     state.analysisId = payload.report?.id || payload.teaser?.id || state.analysisId;
     state.analysisStatus = payload.status;
-    if (state.authenticated && payload.report) renderReport(payload.report, options);
+    if ((state.authenticated || (payload.qaAccess && state.qaFull)) && payload.report) renderReport(payload.report, options);
     else if (payload.teaser) renderTeaser(payload.teaser);
     else pollAnalysis();
   }
@@ -355,7 +356,7 @@
     const older = report.age >= 35;
     const savedNote = state.records.find(item => item.id === report.id)?.note || '';
     const noteOptions = ['','start','ongoing','stopped','haircut','other'].map(value => `<option value="${value}" ${value === savedNote ? 'selected' : ''}>${value ? noteLabels[value] : '기록 메모 없음'}</option>`).join('');
-    app.innerHTML = view('full result-scroll', window.HairReportView.markup(report, {fromRecords, savedNote, demo:state.config.demo}));
+    app.innerHTML = view('full result-scroll', window.HairReportView.markup(report, {fromRecords, savedNote, demo:state.config.demo, guestTest:state.qaAccess}));
     state.currentEnvelope = { status:'ready', report };
     startCarousel(report.photos); scheduleMediaRefresh(report); prepareShare(); resultMotion?.play();
     if (report.character?.status === 'pending') characterPoller.start(report.id);
@@ -625,9 +626,14 @@
       // so two first-load requests cannot mint competing guest identities.
       const config = await api('/api/config');
       if (!isCurrentView(token)) return;
+      const qaToken = new URLSearchParams((location.hash || '').slice(1)).get('qa');
+      if (qaToken) {
+        history.replaceState({}, '', location.pathname + location.search);
+        await api('/api/qa/access', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({token:qaToken})});
+      }
       const session = await api('/api/session');
       if (!isCurrentView(token)) return;
-      state.config = config; state.authenticated = session.authenticated;
+      state.config = config; state.authenticated = session.authenticated; state.qaAccess = session.qaAccess === true;
       state.onboardingRequired = session.onboardingRequired === true || (session.authenticated === true && session.onboardingComplete === false);
       if (config.kakaoJavaScriptKey && window.Kakao && !window.Kakao.isInitialized()) window.Kakao.init(config.kakaoJavaScriptKey);
       if (state.authenticated) {
@@ -693,7 +699,7 @@
       }
       case 'edit-age': delete state.answers.age; renderQuestions(); break;
       case 'submit-answers': submitAnswers(); break;
-      case 'open-login': resultMotion?.finish(); loginDialog.showModal(); break;
+      case 'open-login': resultMotion?.finish(); if (state.qaAccess) { state.qaFull = true; loadResult(state.analysisId); } else loginDialog.showModal(); break;
       case 'close-login': loginDialog.close(); break;
       case 'share': emitEvent(core.telemetryEvent('share_click')); if (!sendKakaoShare()) openShareFallback(); break;
       case 'share-retry': emitEvent(core.telemetryEvent('share_click')); if (!sendKakaoShare()) showToast('카카오 공유를 사용할 수 없어 링크 복사를 이용해주세요.'); break;

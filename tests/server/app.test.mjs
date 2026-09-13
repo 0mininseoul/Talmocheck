@@ -128,3 +128,21 @@ test('day-29 last-photo replacement never renews answers or a cache-shortened ex
     s.advance(DAY);await s.store.cleanup();assert.equal(await s.store.get(id),null);
   }
 });
+
+test('temporary QA grants only guest-owned reports without member or admin privileges and expires',async t=>{
+  const {qaToken}=await import('../../server/qa-access.mjs');
+  const secret='test-only-secret-with-at-least-32-characters',s=await setup(t,{env:{QA_TEST_SECRET:secret}}),c=s.client(),other=s.client();
+  const id=await create(c);await photo(c,id);await seal(c,id);await answer(c,id);await s.cycle();await s.cycle();
+  assert.equal((await get(c,id)).report,undefined);
+  const token=qaToken(secret,s.store.clock()+60000);
+  assert.equal((await c('/api/qa/access',{method:'POST',body:{token:token+'x'}})).status,403);
+  assert.equal((await c('/api/qa/access',{method:'POST',body:{token},origin:false})).status,403);
+  assert.equal((await c('/api/qa/access',{method:'POST',body:{token}})).status,200);
+  const session=await (await c('/api/session')).json();assert.equal(session.authenticated,false);assert.equal(session.admin,false);assert.equal(session.onboardingComplete,false);assert.equal(session.qaAccess,true);
+  const result=await get(c,id);assert.equal(result.report.score,40);assert.ok(result.teaser);assert.equal((await c(result.report.character.url)).status,200);
+  await other('/api/qa/access',{method:'POST',body:{token}});
+  assert.equal((await other(`/api/analyses/${id}`)).status,404);assert.equal((await other(result.report.character.url)).status,404);
+  for(const url of ['/api/records',`/api/analyses/${id}/export`,`/api/analyses/${id}/answers`])assert.equal((await c(url)).status,401);
+  s.advance(60001);assert.equal((await get(c,id)).report,undefined);assert.equal((await c(result.report.character.url)).status,404);
+  assert.equal((await c('/api/qa/access',{method:'POST',body:{token}})).status,403);
+});

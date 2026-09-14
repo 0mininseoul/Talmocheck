@@ -124,7 +124,12 @@
     app.innerHTML = view('landing', `<div class="landing-body">
       <div class="landing-heading"><span class="landing-eyebrow">이마 깔 자신 있냐 ㅋㅋ</span><h1>니 이마,<br><em>언제까지 버틸까?</em></h1><p>총평부터 탈모 진행도,<br>미래 니 와이프 얼굴까지 까준다.</p></div>
       <article class="landing-sample" aria-label="가상 결과 예시"><div class="sample-heading"><span>결과 예시</span><span>미리 한 장 까봄</span></div><div class="sample-picture"><img src="/assets/hairline.svg" alt="가상 결과 예시용 이마 도식"><span>양옆 존재감 뭐냐 ㅋㅋ</span></div><div class="sample-stats"><div><span>탈모 진행도</span><strong>40<small>%</small></strong></div><div><span>예상 대머리 나이</span><strong>32<small>세</small></strong></div></div></article>
-      <section class="landing-how"><h2>할 건 별거 없음.</h2><ol><li><b>01</b><span>이마 사진 찍고</span></li><li><b>02</b><span>몇 가지만 답하면</span></li><li><b>03</b><span>네 머리 총평 나옴.</span></li></ol><p>혼자 보고 끝낼 거면 여기까지 안 왔지.<br>친구한테도 한번 보내봐.</p></section></div>
+      <section class="landing-how"><h2>할 건 별거 없음.</h2><ol><li><b>01</b><span>이마 사진 찍고</span></li><li><b>02</b><span>몇 가지만 답하면</span></li><li><b>03</b><span>네 머리 총평 나옴.</span></li></ol><p>혼자 보고 끝낼 거면 여기까지 안 왔지.<br>친구한테도 한번 보내봐.</p></section>
+      <footer class="business-footer" aria-label="사업자 정보">
+        <strong>Ascentum</strong>
+        <dl><div><dt>사업자등록번호 (BRN)</dt><dd>478-59-01063</dd></div><div><dt>대표자 (Representative)</dt><dd>Youngmin Park</dd></div><div><dt>주소 (Address)</dt><dd>206, 51, Samjeon-ro 13-gil, Songpa-gu, Seoul, Republic of Korea</dd></div><div><dt>문의</dt><dd><a href="mailto:contact@ascentum.co.kr">contact@ascentum.co.kr</a></dd></div></dl>
+        <nav aria-label="서비스 정책"><a href="/terms">이용약관</a><a href="/privacy">개인정보처리방침</a></nav>
+      </footer></div>
       <div class="landing-actions"><button class="primary" data-nav="consent">내 이마 까고 확인하기 <span aria-hidden="true">→</span></button><p>일단 까봐. 판단은 그다음.</p></div>`, { header: { records: state.authenticated } });
     emitEvent('landing_view', null, { onceKey:'landing_view', properties:core.safeAcquisition(location.search, document.referrer) });
   }

@@ -33,3 +33,6 @@
 .camera-box p{font-size:14px;line-height:1.6;margin:0;color:#526170}
 .camera-box video{display:block;width:100%;max-height:50dvh;aspect-ratio:4/3;object-fit:contain;background:#111;border-radius:16px}
 .camera-box [hidden]{display:none}
+
+.business-footer{margin-top:28px;padding:24px 0 12px;border-top:1px solid var(--line);font-size:12px;line-height:1.7;color:#6b7684;text-align:left;overflow-wrap:anywhere}
+.business-footer>strong{display:block;margin-bottom:12px;color:#4e5968;font-size:14px}.business-footer dl{margin:0}.business-footer dl>div{margin-bottom:9px}.business-footer dt{font-weight:600}.business-footer dd{margin:0}.business-footer a{color:inherit;text-decoration:underline;text-underline-offset:3px}.business-footer nav{display:flex;flex-wrap:wrap;gap:16px;margin-top:18px}

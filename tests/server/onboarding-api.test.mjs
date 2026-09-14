@@ -15,11 +15,11 @@ const providerProfile={nickname:'홍길동',email:'member@example.com',profileIm
 const validProfile={...providerProfile,...validInput};
 
 function cookiesFrom(response,jar){for(const header of response.headers.getSetCookie()){const [pair]=header.split(';'),at=pair.indexOf('=');jar.set(pair.slice(0,at),pair.slice(at+1));}}
-async function setup(t,{scopes='',users={kakao:kakaoUser,google:googleAdmin,other:{...kakaoUser,id:otherId}},adminEmail='tnsb5373@gmail.com',adminUserIds='',fetchImpl,signOutFailure=false}={}){
- const config=loadConfig({APP_URL:'https://hair.example',SUPABASE_URL:'https://example.supabase.co',SUPABASE_PUBLISHABLE_KEY:'public',SUPABASE_SECRET_KEY:'secret',GOOGLE_CLOUD_PROJECT:'project',GOOGLE_CLOUD_LOCATION:'global',VERTEX_MODEL:'model',OPENAI_API_KEY:'openai',IP_HASH_SECRET:'cookie-signing-secret',ADMIN_GOOGLE_EMAILS:adminEmail,ADMIN_USER_IDS:adminUserIds,KAKAO_OAUTH_SCOPES:scopes,KAKAO_ADMIN_KEY:'a'.repeat(32)});
+async function setup(t,{auto=false,scopes='',users={kakao:kakaoUser,google:googleAdmin,other:{...kakaoUser,id:otherId}},adminEmail='tnsb5373@gmail.com',adminUserIds='',fetchImpl,signOutFailure=false}={}){
+ const config=loadConfig({APP_URL:'https://hair.example',SUPABASE_URL:'https://example.supabase.co',SUPABASE_PUBLISHABLE_KEY:'public',SUPABASE_SECRET_KEY:'secret',GOOGLE_CLOUD_PROJECT:'project',GOOGLE_CLOUD_LOCATION:'global',VERTEX_MODEL:'model',OPENAI_API_KEY:'openai',IP_HASH_SECRET:'cookie-signing-secret',ADMIN_GOOGLE_EMAILS:adminEmail,ADMIN_USER_IDS:adminUserIds,KAKAO_AUTO_ONBOARDING:auto?'true':'false',KAKAO_OAUTH_SCOPES:scopes,KAKAO_ADMIN_KEY:'a'.repeat(32)});
  let now=Date.parse('2026-09-12T00:00:00.000Z');const store=new MemoryStore({clock:()=>now});
  const unlinkCalls=[];const providerFetch=fetchImpl??(async(url,options)=>{unlinkCalls.push([url,options]);return new Response('{"id":123456789}',{status:200,headers:{'content-type':'application/json'}});});
- let authDeletes=0,signOuts=0;const signOutScopes=[],serviceClient={from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:null,error:null})})})}),auth:{admin:{deleteUser:async()=>{authDeletes++;return {error:null};}}}};
+ let authDeletes=0,signOuts=0;const profileUpdates=[],signOutScopes=[],serviceClient={from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:null,error:null})})})}),auth:{admin:{updateUserById:async(id,input)=>{profileUpdates.push({id,input});return {error:null};},deleteUser:async()=>{authDeletes++;return {error:null};}}}};
  const oauth=[];
  const authClientFactory=(_url,_key,options)=>{let exchangedUser=null;return {auth:{
   getUser:async()=>{const cookies=options.cookies.getAll(),auth=cookies.find(c=>c.name==='auth')?.value,session=cookies.find(c=>c.name==='sb-session')?.value;return {data:{user:exchangedUser||users[auth]||users[session]||null},error:null};},
@@ -29,7 +29,7 @@ async function setup(t,{scopes='',users={kakao:kakaoUser,google:googleAdmin,othe
  }};};
  const app=createApp({config,store,providers:{},authClientFactory,fetchImpl:providerFetch});store.client=serviceClient;const server=app.listen(0);await new Promise(resolve=>server.once('listening',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));const base=`http://127.0.0.1:${server.address().port}`;
  const client=(initial={})=>{const jar=new Map(Object.entries(initial));const call=async(path,{method='GET',body,form,origin=true}={})=>{const headers={Cookie:[...jar].map(([k,v])=>`${k}=${v}`).join('; ')};if(origin)headers.Origin=config.appUrl;if(body!==undefined)headers['Content-Type']='application/json';const response=await fetch(base+path,{method,headers,body:form||(body!==undefined?JSON.stringify(body):undefined),redirect:'manual'});cookiesFrom(response,jar);return response;};return {jar,call};};
- return {config,store,oauth,client,advance:milliseconds=>now+=milliseconds,authDeletes:()=>authDeletes,signOuts:()=>signOuts,signOutScopes,unlinkCalls};
+ return {config,store,oauth,client,profileUpdates,advance:milliseconds=>now+=milliseconds,authDeletes:()=>authDeletes,signOuts:()=>signOuts,signOutScopes,unlinkCalls};
 }
 async function jpeg(){return sharp({create:{width:80,height:80,channels:3,background:'teal'}}).jpeg().toBuffer();}
 async function addReadyAnalysis(store,{userId=null,guestHash=null}={}){const id=randomUUID(),at=store.clock();await store.insert({id,userId,guestHash,createdAt:new Date(at).toISOString(),expiresAt:new Date(at+DAY).toISOString(),status:'ready',photos:[],answers:{age:24},answerVersion:1,generation:1,characterAttempt:0,sealed:true,includeCrown:false,observation:{},report:{score:40,expectedAge:32,expectedAgeLabel:'32세',roast:'fixture',scope:'hairline',sections:[],character:{status:'failed',copy:'fixture'}},deletedAt:null});return id;}
@@ -130,5 +130,26 @@ test('displayed legal metadata matches the policy versions stored at onboarding'
  for(const [name,version] of [['terms.html',TERMS_VERSION],['privacy.html',PRIVACY_VERSION]]){
   const html=(await readFile(new URL(`../../public/${name}`,import.meta.url),'utf8')).normalize('NFC');
   assert.match(html,new RegExp(`최종 갱신 ${version.replaceAll('-','\\.')}`),name);
+ }
+});
+
+const approvedAccount={id:123456789,kakao_account:{profile:{nickname:'카카오닉',profile_image_url:'https://k.kakaocdn.net/avatar.jpg'},email:'member@example.com',is_email_valid:true,is_email_verified:true,name:'홍길동',gender:'male',birthyear:'1995',phone_number:'+82 10-1234-5678'}};
+test('approved Kakao callback completes from owned photo-flow consent and opens full result without signup',async t=>{
+ const s=await setup(t,{auto:true,scopes:'profile_nickname,profile_image,account_email,name,gender,birthyear,phone_number',fetchImpl:async url=>url==='https://kapi.kakao.com/v2/user/me'?Response.json(approvedAccount):new Response(await jpeg(),{headers:{'Content-Type':'image/jpeg'}})}),c=s.client();
+ const created=await(await c.call('/api/analyses',{method:'POST',body:{consents:{adult:true,terms:true,roast:true}}})).json();
+ await c.call(`/auth/kakao?next=${encodeURIComponent('/result/'+created.id)}`);
+ const response=await c.call('/auth/callback?code=kakao');assert.equal(response.headers.get('location'),`/result/${created.id}?auth=success`);
+ const p=await s.store.getProfile(memberId);assert.ok(p.completedAt);assert.ok(p.photo);assert.equal(p.document.name,'홍길동');assert.equal(p.document.phoneNumber,'+821012345678');assert.equal(p.document.birthyear,'1995');assert.equal(p.document.gender,'male');assert.equal((await s.store.get(created.id)).userId,memberId);
+ assert.equal((await(await c.call('/api/session')).json()).onboardingComplete,true);
+ assert.deepEqual(s.profileUpdates,[{id:memberId,input:{user_metadata:{nickname:'카카오닉',name:'홍길동',phone_number:'+821012345678',gender:'male',birthyear:'1995'}}}]);
+ assert.equal((await c.call('/signup.html?next=%2Frecords')).headers.get('location'),'/auth/kakao?next=%2Frecords');
+ assert.equal((await c.call('/api/profile/onboarding',{method:'POST',body:{}})).status,409);
+ const signup=await c.call(`/signup?next=${encodeURIComponent('/result/'+created.id)}`);assert.equal(signup.headers.get('location'),`/auth/kakao?next=${encodeURIComponent('/result/'+created.id)}`);
+});
+test('automatic profile cannot borrow another guest consent or unlock on missing approved data',async t=>{
+ for(const missing of [false,true]){
+ const s=await setup(t,{auto:true,fetchImpl:async()=>Response.json(missing?{...approvedAccount,kakao_account:{...approvedAccount.kakao_account,birthyear:undefined}}:approvedAccount)}),a=s.client(),b=s.client();
+ const id=(await(await a.call('/api/analyses',{method:'POST',body:{consents:{adult:true,terms:true,roast:true}}})).json()).id;
+ const c=missing?a:b;await c.call(`/auth/kakao?next=${encodeURIComponent('/result/'+id)}`);const r=await c.call('/auth/callback?code=kakao');assert.equal(r.headers.get('location'),`/result/${id}?auth=failed`);assert.equal((await s.store.get(id)).userId,null);assert.equal((await s.store.getProfile(memberId))?.completedAt,undefined);
  }
 });

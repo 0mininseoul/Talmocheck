@@ -11,9 +11,8 @@ test('privacy notice documents required Kakao and signup profile fields without 
   for (const field of ['닉네임','프로필 사진','카카오계정 이메일','이름','성별','출생연도','전화번호']) has(field);
   for (const requirement of [
     '7개 프로필 항목을 모두 카카오에 요청',
-    '카카오 로그인에서 자동으로 확인',
-    '카카오가 유효한 값을 제공하면 미리 채우고',
-    '누락되거나 잘못된 값은 이용자가 직접 입력하거나 수정',
+    '서버에서 조회·검증하여 저장',
+    '별도의 회원가입 입력 화면은 제공하지 않습니다.',
     '모두 필수',
     '회원 탈퇴할 때까지',
     '각각 수집·생성일부터 30일',
@@ -63,8 +62,8 @@ test('product and operations documents use the same seven-field Kakao acquisitio
     for (const field of ['닉네임', '프로필 사진', '카카오계정 이메일', '이름', '성별', '출생연도', '전화번호']) {
       assert.ok(document.includes(field), `${name}: ${field}`);
     }
-    assert.match(document, /유효한 값을 제공하면 미리 채우|유효한 카카오 값으로 미리 채우/, name);
-    assert.match(document, /누락[^.\n]*직접[^.\n]*수정|누락[^.\n]*완성·수정/, name);
+    assert.match(document, /별도[의 ]*회원가입 입력 화면/, name);
+    assert.match(document, /조회·검증[·하여 ]*저장/, name);
   }
   const prd=fs.readFileSync(repositoryFile('docs/PRD.md'),'utf8').normalize('NFC');
   const setup=fs.readFileSync(repositoryFile('docs/operations/service-setup.md'),'utf8').normalize('NFC');

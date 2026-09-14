@@ -36,7 +36,7 @@ node scripts/supabase-account.mjs db advisors --linked --type security --level w
 
 ## 2.1 회원가입과 관리자 로그인
 
-카카오 로그인 뒤 미완료 회원은 `/signup`으로 이동한다. 닉네임·프로필 사진·카카오계정 이메일은 카카오 응답에서 자동으로 확인하며 화면에 값이나 수정 입력란을 표시하지 않는다. 이름·성별·출생연도·전화번호는 수정 가능한 가입 항목이다. 카카오가 유효한 값을 제공하면 미리 채우고, 누락되거나 잘못된 값은 이용자가 직접 입력하거나 수정한다. 화면 라벨은 `전화번호`를 사용한다. 실제 OAuth 프로필 사진은 허용한 카카오 CDN에서만 서버가 가져오며 임의 프로필 사진 업로드 API는 두지 않는다. 7개 필수 프로필 항목과 이용약관·개인정보 수집·이용 동의가 모두 준비되어야 게스트 결과를 계정에 연결한다. 프로필 자료는 탈퇴 시까지, 기존 분석 사진·문진·결과는 30일 보관한다. 프로필 자료는 AI나 Amplitude에 보내지 않는다.
+닉네임·프로필 사진·카카오계정 이메일·이름·성별·출생연도·전화번호의 7개 항목을 모두 카카오에 요청한다. 승인 후에는 별도 회원가입 입력 화면 없이 카카오 API에서 직접 조회·검증·저장하고 전체 결과로 이동한다. 촬영 전 동의 또는 기존 회원 동의를 확인한 뒤 게스트 결과를 계정에 연결한다. 필수 정보가 누락되면 카카오에 다시 로그인해 제공에 동의해야 한다. 프로필 사진은 허용된 카카오 CDN에서만 가져오며 임의 업로드를 허용하지 않는다. 프로필은 AI와 Amplitude로 보내지 않으며, 카카오 연결 해제를 확인한 뒤 탈퇴 처리한다.
 
 관리자 Google OAuth에는 전용 Google Cloud 프로젝트 `talmocheck-admin-auth`의 별도 Web client를 사용한다. Vertex AI 프로젝트와 분리했다. 허용 origin은 `https://talmocheck.vercel.app`, Google에 등록한 Supabase callback은 `https://eupycijlcomdqtnahezl.supabase.co/auth/v1/callback`이다. Supabase Google provider를 활성화했고 관리자 CTA는 `/auth/google?next=/admin`만 사용한다. 2026-09-13 `tnsb5373@gmail.com`으로 production 왕복, 허용된 관리자 화면과 데이터 로드를 확인했다.
 
@@ -108,3 +108,5 @@ Supabase Kakao OAuth에는 REST API 키(client_id)와 카카오 로그인 Client
 ## Vercel 배포 결정
 
 사용자가 지정한 canonical origin은 https://talmocheck.vercel.app이다. 기존 Vercel 프로젝트와 계정·팀·WIF 경계를 유지한 채 `APP_URL`, Supabase Site URL·redirect, Kakao 웹 도메인을 맞췄다. private GitHub 저장소 `0mininseoul/Talmocheck`의 `main`을 기존 Vercel 프로젝트에 연결했고 Git 자동 production 배포와 `/`, `/signup`, `/privacy.html`, `/terms.html`, `/admin`, `/api/config`의 HTTP 200을 확인했다. 운영자 어센텀, 문의 contact@ascentum.co.kr.
+
+2026-09-14 운영 전환: `KAKAO_AUTO_ONBOARDING=true`, 승인된 7개 `KAKAO_OAUTH_SCOPES` 사용. 위의 2026-09-13 심사 대기 기록은 과거 이력이다. 자동 조회는 서버 전용 `KAKAO_ADMIN_KEY`를 사용한다.

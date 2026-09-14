@@ -658,6 +658,7 @@
       const clean = new URL(location.href); clean.searchParams.delete('auth');
       history.replaceState({}, '', `${clean.pathname}${clean.search}${clean.hash}`);
     }
+    if (authResult === 'consent_required') { renderConsent(); return; }
     if (route.name === 'result') loadResult(route.id);
     else if (route.name === 'records' && state.onboardingRequired) location.assign('/signup?next=%2Frecords');
     else if (route.name === 'records') loadRecords();

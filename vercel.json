@@ -138,5 +138,12 @@
         }
       ]
     }
+  ],
+  "redirects": [
+    {
+      "source": "/signup.html",
+      "destination": "/signup",
+      "permanent": false
+    }
   ]
 }
